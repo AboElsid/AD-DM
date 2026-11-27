@@ -1,0 +1,8 @@
+/fastdm-rs/target/
+/.venv/
+/__pycache__/
+/AD-DM.exe
+/*.part
+/*.log
+.DS_Store
+Thumbs.db
