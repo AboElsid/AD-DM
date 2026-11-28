@@ -1,24 +1,37 @@
 # AD-DM
 
-Native Windows download manager by **DR.AD** (**AD Studio**), built in Rust (`eframe`/`egui` + `tokio` + `axum`) with a companion Chrome/Edge extension.
+Fast, native Windows download manager by **DR.AD (AD Studio) — AboElsid**, built in **100% Native Rust** (`eframe`/`egui` + `tokio` + `axum`) with a companion Chrome/Edge browser extension (zero Electron, zero WebView2, zero ads).
 
 ## Features
-- Native GPU-rendered Windows UI (no Electron, no WebView2)
-- Resumable direct file downloads (`.fastdm.part` byte-range resume + auto-retry)
-- Media downloads via `yt-dlp` + `FFmpeg` (YouTube, X/Twitter, Facebook, TikTok, HLS/DASH, MP3 extraction, clip trimming, subtitles)
-- Persistent download queue (`tasks.json`) that recovers after restarts
-- Full English & Arabic UI with embedded `IBM Plex Sans Arabic` font
-- Chrome / Edge extension with native YouTube button, right-click download, and `addm://` auto-launch
+- **Native GPU-rendered Windows UI** with ultra-low RAM usage.
+- **Resumable Direct Downloads** (`.fastdm.part` byte-range resume + auto-retry).
+- **Media Downloads** via `yt-dlp` + `FFmpeg` (YouTube, X/Twitter, Facebook, TikTok, HLS/DASH, MP3 extraction, clip trimming, subtitles).
+- **Persistent Download Queue** (`tasks.json`) that recovers cleanly after restarts.
+- **Full English & Arabic UI** with embedded `IBM Plex Sans Arabic` font.
+- **Chrome / Edge Extension** with native YouTube button, right-click download, and `addm://` protocol launch.
 
-## Build
+## Privacy, Security & Transparency
+- **100% Open Source & Zero Telemetry:** AD-DM collects no personal data, no browsing history, and no analytics of any kind.
+- **Localhost-Only API (`127.0.0.1`):** The embedded `axum` HTTP server binds strictly to `127.0.0.1` (your local machine only) solely to receive download URLs from the companion browser extension.
+- **Custom Protocol (`addm://`):** Registered under `HKCU` (current user only, no admin privileges required) so the browser extension can launch AD-DM when you click download.
+- **Third-Party Tools:** Media downloads rely on standard open-source `yt-dlp` and `FFmpeg` binaries.
+- **Local Storage Only:** Your download queue and settings are stored locally on your device.
+
+## Build from Source
+Anyone can verify and compile the exact binary from source:
 ```bash
-cd fastdm-rs
+git clone https://github.com/AboElsid/AD-DM.git
+cd AD-DM/fastdm-rs
 cargo build --release
 ```
-
-Requires `yt-dlp` and `ffmpeg` in `PATH` (or alongside the executable).
+Requires `yt-dlp` and `ffmpeg` in `PATH` (or alongside the executable in `runtime/`).
 
 ## Browser Extension
 1. Open `chrome://extensions` (or `edge://extensions`)
 2. Enable **Developer mode**
 3. Click **Load unpacked** and select the `extension/` folder
+
+## Developer & Support
+- **Developer:** DR.AD (AD Studio) — AboElsid
+- **Discord Community & Support:** https://discord.gg/QJC8KWZ6F6
+- **Bug Reports & Suggestions:** [GitHub Issues](https://github.com/AboElsid/AD-DM/issues)

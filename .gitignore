@@ -2,6 +2,10 @@
 /.venv/
 /__pycache__/
 /AD-DM.exe
+/AD-DM-Setup*.exe
+/AD-Media/
+/AD-Studio-Site/
+/*.zip
 /*.part
 /*.log
 .DS_Store

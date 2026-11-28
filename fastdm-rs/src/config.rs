@@ -29,6 +29,7 @@ pub fn ytdlp_path() -> String {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             for rel in [
+                r"runtime\yt-dlp.exe",
                 "yt-dlp.exe",
                 r".venv\Scripts\yt-dlp.exe",
                 r"..\.venv\Scripts\yt-dlp.exe",
@@ -41,6 +42,7 @@ pub fn ytdlp_path() -> String {
         }
     }
     for candidate in [
+        r".\runtime\yt-dlp.exe",
         r".\.venv\Scripts\yt-dlp.exe",
         r"..\.venv\Scripts\yt-dlp.exe",
         r".\yt-dlp.exe",
@@ -50,6 +52,20 @@ pub fn ytdlp_path() -> String {
         }
     }
     "yt-dlp".to_string()
+}
+
+pub fn ffmpeg_location() -> Option<String> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for rel in [r"runtime\ffmpeg.exe", "ffmpeg.exe"] {
+                let p = dir.join(rel);
+                if p.is_file() {
+                    return p.parent().map(|d| d.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 pub fn is_media_url(url: &str) -> bool {

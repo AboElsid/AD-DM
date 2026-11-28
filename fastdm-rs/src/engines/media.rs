@@ -7,7 +7,7 @@ use std::sync::{
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
-use crate::config::{ytdlp_path, USER_AGENT};
+use crate::config::{ffmpeg_location, ytdlp_path, USER_AGENT};
 use crate::manager::DownloadManager;
 use crate::models::DownloadTask;
 
@@ -59,6 +59,9 @@ pub async fn run_media(
         &outtmpl,
     ]);
 
+    if let Some(ff_dir) = ffmpeg_location() {
+        cmd.args(["--ffmpeg-location", &ff_dir]);
+    }
     if !task.playlist {
         cmd.arg("--no-playlist");
     }
