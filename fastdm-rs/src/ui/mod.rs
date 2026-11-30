@@ -1,4 +1,6 @@
 pub mod about_view;
+#[cfg(windows)]
+mod completion_ui;
 mod extension_ui;
 #[cfg(windows)]
 mod tray;
@@ -50,6 +52,8 @@ pub struct AdDmApp {
     queue_view: QueueView,
     #[cfg(windows)]
     tray: Option<tray::BackgroundTray>,
+    #[cfg(windows)]
+    power_dialog: completion_ui::PowerDialog,
 }
 
 impl AdDmApp {
@@ -80,6 +84,8 @@ impl AdDmApp {
             queue_view: QueueView::default(),
             #[cfg(windows)]
             tray,
+            #[cfg(windows)]
+            power_dialog: completion_ui::PowerDialog::default(),
         }
     }
 
@@ -106,6 +112,10 @@ impl AdDmApp {
 
 impl eframe::App for AdDmApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if ctx.input(|input| input.viewport().close_requested()) {
+            self.power_dialog.cancel(&self.manager);
+        }
         let show = self.manager.take_window_request();
         #[cfg(windows)]
         if let Some(tray) = &mut self.tray {
@@ -242,5 +252,7 @@ impl eframe::App for AdDmApp {
                 &mut self.ext_copied_flash,
             );
         }
+        #[cfg(windows)]
+        self.power_dialog.show(ctx, self.settings.language, &self.manager);
     }
 }

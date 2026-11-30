@@ -220,7 +220,7 @@ pub fn render_settings_view(
                 p,
                 &tr(lang, "MP3 bitrate", "جودة صوت MP3"),
                 &tr(lang, "Audio quality when saving as MP3.", "جودة الصوت عند التحميل بصيغة MP3."),
-                true,
+                !cfg!(windows),
                 |ui| {
                     ui.allocate_ui(Vec2::new(230.0, 36.0), |ui| {
                         let options = ["128K", "192K", "320K"];
@@ -244,6 +244,26 @@ pub fn render_settings_view(
                             changed = true;
                         }
                     });
+                },
+            );
+
+            #[cfg(windows)]
+            row(
+                ui,
+                p,
+                &tr(lang, "After downloads finish", "بعد اكتمال التحميلات"),
+                &tr(lang, "Default action when the queue finishes successfully.", "الإجراء الافتراضي عند اكتمال قائمة التحميل بنجاح."),
+                true,
+                |ui| {
+                    let before = settings.after_completion;
+                    egui::ComboBox::from_id_salt("default_completion_action")
+                        .selected_text(super::completion_ui::action_label(lang, before))
+                        .show_ui(ui, |ui| {
+                            for action in crate::models::CompletionAction::ALL {
+                                ui.selectable_value(&mut settings.after_completion, action, super::completion_ui::action_label(lang, action));
+                            }
+                        });
+                    changed |= before != settings.after_completion;
                 },
             );
         });

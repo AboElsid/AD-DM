@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+#[cfg(windows)]
+mod completion;
 mod engines;
 mod extension_detect;
 mod manager;

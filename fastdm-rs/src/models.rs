@@ -25,6 +25,21 @@ impl Default for AppLanguage {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CompletionAction {
+    #[default]
+    None,
+    OpenFile,
+    OpenFolder,
+    Sleep,
+    ShutDown,
+}
+
+impl CompletionAction {
+    #[cfg(windows)]
+    pub const ALL: [Self; 5] = [Self::None, Self::OpenFile, Self::OpenFolder, Self::Sleep, Self::ShutDown];
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: AppTheme,
@@ -41,6 +56,8 @@ pub struct AppSettings {
     pub speed_limit_enabled: bool,
     #[serde(default)]
     pub download_notifications: bool,
+    #[serde(default)]
+    pub after_completion: CompletionAction,
     pub audio_bitrate: String,
     pub clipboard_monitor: bool,
     #[serde(default)]
@@ -63,6 +80,7 @@ impl Default for AppSettings {
             speed_limit_kib: 0,
             speed_limit_enabled: speed_limit_enabled_default(),
             download_notifications: false,
+            after_completion: CompletionAction::None,
             audio_bitrate: "192K".to_string(),
             clipboard_monitor: false,
             ext_banner_dismissed: false,

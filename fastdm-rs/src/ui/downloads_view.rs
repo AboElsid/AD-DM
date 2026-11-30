@@ -133,6 +133,8 @@ pub fn render_downloads_view(
         {
             manager.clear_completed();
         }
+        #[cfg(windows)]
+        super::completion_ui::queue_action_picker(ui, lang, manager);
     });
     ui.add_space(12.0);
 

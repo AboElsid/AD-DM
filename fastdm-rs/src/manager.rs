@@ -8,6 +8,8 @@ use std::sync::{
 use uuid::Uuid;
 
 use crate::queue_store::QueueStore;
+#[cfg(windows)]
+use crate::{completion::{PowerRequest, QueueCompletion}, models::CompletionAction};
 
 use crate::config::{is_media_url, DIRECT_EXTENSIONS};
 use crate::engines::{direct::run_direct, media::run_media};
@@ -36,6 +38,8 @@ pub struct DownloadManager {
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pause_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
     live_ext: Mutex<Option<(String, String)>>,
+    #[cfg(windows)]
+    completion: Mutex<QueueCompletion>,
 }
 
 impl DownloadManager {
@@ -63,6 +67,8 @@ impl DownloadManager {
             cancels: Mutex::new(HashMap::new()),
             pause_flags: Mutex::new(HashMap::new()),
             live_ext: Mutex::new(None),
+            #[cfg(windows)]
+            completion: Mutex::new(QueueCompletion::default()),
         })
     }
 
@@ -157,6 +163,8 @@ impl DownloadManager {
                 f(t);
                 if t.state != prev {
                     #[cfg(windows)]
+                    self.completion.lock().unwrap().record_transition(t, &prev);
+                    #[cfg(windows)]
                     if prev == "running" && match t.state.as_str() {
                         "done" => true,
                         "error" => t.status != "Cancelled",
@@ -223,7 +231,13 @@ impl DownloadManager {
         if self.cancels.lock().unwrap().contains_key(id) {
             return;
         }
-        self.tasks.lock().unwrap().retain(|t| t.id != id);
+        self.tasks.lock().unwrap().retain(|task| {
+            #[cfg(windows)]
+            if task.id == id && task.state == "queued" {
+                self.completion.lock().unwrap().interrupt(id);
+            }
+            task.id != id
+        });
         self.persist_tasks();
     }
 
@@ -234,16 +248,24 @@ impl DownloadManager {
     }
 
     pub fn resume_selected(self: &Arc<Self>, selected: &std::collections::HashSet<String>) {
+        let dispatch = self.dispatch_lock.lock().unwrap();
         let mut changed = false;
         for task in self.tasks.lock().unwrap().iter_mut() {
             if selected.contains(&task.id) && matches!(task.state.as_str(), "paused" | "error") {
+                #[cfg(windows)]
+                let previous = task.state.clone();
                 task.state = "queued".into();
                 task.status = "Queued".into();
+                #[cfg(windows)]
+                self.completion.lock().unwrap().record_transition(task, &previous);
                 changed = true;
             }
         }
         if changed {
+            #[cfg(windows)]
+            { self.completion.lock().unwrap().pending = None; }
             self.persist_tasks();
+            drop(dispatch);
             self.dispatch();
         }
     }
@@ -265,8 +287,15 @@ impl DownloadManager {
     pub fn enqueue_batch(self: &Arc<Self>, requests: Vec<DownloadRequest>) -> Vec<String> {
         let tasks: Vec<_> = requests.into_iter().map(|req| self.make_task(req)).collect();
         let ids = tasks.iter().map(|task| task.id.clone()).collect();
-        self.tasks.lock().unwrap().extend(tasks);
-        self.persist_tasks();
+        {
+            let _dispatch = self.dispatch_lock.lock().unwrap();
+            if !tasks.is_empty() {
+                #[cfg(windows)]
+                { self.completion.lock().unwrap().pending = None; }
+                self.tasks.lock().unwrap().extend(tasks);
+                self.persist_tasks();
+            }
+        }
         self.dispatch();
         ids
     }
@@ -331,6 +360,12 @@ impl DownloadManager {
                 task.clone()
             })
             .collect();
+        #[cfg(windows)]
+        if active.is_empty() && ready.is_empty()
+            && self.completion.lock().unwrap().finish(settings.after_completion)
+        {
+            self.request_window();
+        }
         drop(active);
         if !ready.is_empty() {
             self.persist_tasks();
@@ -339,6 +374,33 @@ impl DownloadManager {
             let rate = settings.task_rate_limit(task.speed_limit_kib);
             self.spawn_worker(task, rate);
         }
+    }
+
+    #[cfg(windows)]
+    pub fn queue_completion_action(&self) -> Option<CompletionAction> {
+        self.completion.lock().unwrap().run_action
+    }
+
+    #[cfg(windows)]
+    pub fn set_queue_completion_action(&self, action: Option<CompletionAction>) {
+        let mut completion = self.completion.lock().unwrap();
+        completion.run_action = action;
+        completion.pending = None;
+    }
+
+    #[cfg(windows)]
+    pub fn pending_power_action(&self) -> Option<PowerRequest> {
+        self.completion.lock().unwrap().pending.clone()
+    }
+
+    #[cfg(windows)]
+    pub fn claim_power_action(&self, id: uuid::Uuid) -> Option<CompletionAction> {
+        let _dispatch = self.dispatch_lock.lock().unwrap();
+        let mut completion = self.completion.lock().unwrap();
+        if completion.pending.as_ref()?.id == id {
+            return completion.pending.take().map(|request| request.action);
+        }
+        None
     }
 
     fn spawn_worker(self: &Arc<Self>, task: DownloadTask, rate: Option<u64>) {
