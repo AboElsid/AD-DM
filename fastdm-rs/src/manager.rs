@@ -9,8 +9,6 @@ use uuid::Uuid;
 
 use crate::queue_store::QueueStore;
 
-const MAX_ACTIVE_DOWNLOADS: usize = 3;
-
 use crate::config::{is_media_url, DIRECT_EXTENSIONS};
 use crate::engines::{direct::run_direct, media::run_media};
 use crate::models::{AppSettings, DownloadRequest, DownloadTask, StateResponse};
@@ -297,7 +295,8 @@ impl DownloadManager {
     pub fn dispatch(self: &Arc<Self>) {
         let _dispatch = self.dispatch_lock.lock().unwrap();
         let active = self.cancels.lock().unwrap();
-        let slots = MAX_ACTIVE_DOWNLOADS.saturating_sub(active.len());
+        let max_concurrent = self.settings.lock().unwrap().max_concurrent.clamp(1, 8);
+        let slots = max_concurrent.saturating_sub(active.len());
         let ready: Vec<_> = self.tasks.lock().unwrap().iter_mut()
             .filter(|task| task.state == "queued" && !active.contains_key(&task.id))
             .take(slots)

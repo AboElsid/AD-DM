@@ -155,6 +155,18 @@ pub fn render_settings_view(
             row(
                 ui,
                 p,
+                &tr(lang, "Concurrent downloads", "التحميلات المتزامنة"),
+                &tr(lang, "Maximum number of downloads running at once.", "الحد الأقصى للتحميلات التي تعمل في الوقت نفسه."),
+                false,
+                |ui| {
+                    ui.spacing_mut().slider_width = 150.0;
+                    changed |= ui.add(egui::Slider::new(&mut settings.max_concurrent, 1..=8)).changed();
+                },
+            );
+
+            row(
+                ui,
+                p,
                 &tr(lang, "Parallel fragments", "الاتصالات المتوازية"),
                 &tr(
                     lang,

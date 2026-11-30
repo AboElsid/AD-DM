@@ -33,6 +33,8 @@ pub struct AppSettings {
     pub download_dir: String,
     pub default_quality: String,
     pub concurrent_fragments: u32,
+    #[serde(default = "default_max_concurrent")]
+    pub max_concurrent: usize,
     pub audio_bitrate: String,
     pub clipboard_monitor: bool,
     #[serde(default)]
@@ -51,11 +53,16 @@ impl Default for AppSettings {
             download_dir: dir,
             default_quality: "Best Available".to_string(),
             concurrent_fragments: 8,
+            max_concurrent: default_max_concurrent(),
             audio_bitrate: "192K".to_string(),
             clipboard_monitor: false,
             ext_banner_dismissed: false,
         }
     }
+}
+
+fn default_max_concurrent() -> usize {
+    3
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
