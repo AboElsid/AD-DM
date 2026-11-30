@@ -20,6 +20,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 anyhow = "1"
 
 [target.'cfg(windows)'.dependencies]
+notify-rust = { version = "4.19", default-features = false }
 tray-icon = { version = "0.19", default-features = false }
 raw-window-handle = "0.6"
 windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }

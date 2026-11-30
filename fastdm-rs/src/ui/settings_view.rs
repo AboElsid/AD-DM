@@ -209,6 +209,15 @@ pub fn render_settings_view(
             row(
                 ui,
                 p,
+                &tr(lang, "Windows notifications", "إشعارات ويندوز"),
+                &tr(lang, "Notify me when a download finishes or needs attention.", "أعلمني عند اكتمال التحميل أو عند الحاجة إلى مراجعته."),
+                false,
+                |ui| changed |= toggle(ui, p, &mut settings.download_notifications),
+            );
+
+            row(
+                ui,
+                p,
                 &tr(lang, "MP3 bitrate", "جودة صوت MP3"),
                 &tr(lang, "Audio quality when saving as MP3.", "جودة الصوت عند التحميل بصيغة MP3."),
                 true,

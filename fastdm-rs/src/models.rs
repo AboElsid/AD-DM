@@ -39,6 +39,8 @@ pub struct AppSettings {
     pub speed_limit_kib: u32,
     #[serde(default = "speed_limit_enabled_default")]
     pub speed_limit_enabled: bool,
+    #[serde(default)]
+    pub download_notifications: bool,
     pub audio_bitrate: String,
     pub clipboard_monitor: bool,
     #[serde(default)]
@@ -60,6 +62,7 @@ impl Default for AppSettings {
             max_concurrent: default_max_concurrent(),
             speed_limit_kib: 0,
             speed_limit_enabled: speed_limit_enabled_default(),
+            download_notifications: false,
             audio_bitrate: "192K".to_string(),
             clipboard_monitor: false,
             ext_banner_dismissed: false,

@@ -148,12 +148,23 @@ impl DownloadManager {
 
     pub fn update_task<F: FnOnce(&mut DownloadTask)>(&self, id: &str, f: F) {
         let mut state_changed = false;
+        #[cfg(windows)]
+        let mut notification = None;
         {
             let mut tasks = self.tasks.lock().unwrap();
             if let Some(t) = tasks.iter_mut().find(|t| t.id == id) {
                 let prev = t.state.clone();
                 f(t);
                 if t.state != prev {
+                    #[cfg(windows)]
+                    if prev == "running" && match t.state.as_str() {
+                        "done" => true,
+                        "error" => t.status != "Cancelled",
+                        "paused" => !t.status.starts_with("Paused"),
+                        _ => false,
+                    } {
+                        notification = Some(t.clone());
+                    }
                     if t.state != "running" {
                         t.speed_bytes_per_sec = None;
                         t.eta_seconds = None;
@@ -164,6 +175,13 @@ impl DownloadManager {
         }
         if state_changed {
             self.persist_tasks();
+        }
+        #[cfg(windows)]
+        if let Some(task) = notification {
+            let settings = self.settings.lock().unwrap();
+            if settings.download_notifications {
+                crate::notifications::show(&task, settings.language);
+            }
         }
     }
 

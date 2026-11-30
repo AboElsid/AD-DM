@@ -5,6 +5,8 @@ mod engines;
 mod extension_detect;
 mod manager;
 mod models;
+#[cfg(windows)]
+mod notifications;
 mod server;
 mod queue_store;
 mod ui;
