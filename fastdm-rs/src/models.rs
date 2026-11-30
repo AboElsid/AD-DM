@@ -107,6 +107,18 @@ fn speed_limit_enabled_default() -> bool {
 
 pub const MAX_SPEED_LIMIT_KIB: u32 = 1024 * 1024;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DownloadPriority {
+    High,
+    #[default]
+    Normal,
+    Low,
+}
+
+impl DownloadPriority {
+    pub const ALL: [Self; 3] = [Self::High, Self::Normal, Self::Low];
+}
+
 impl AppSettings {
     pub fn task_rate_limit(&self, task_limit_kib: u32) -> Option<u64> {
         let task = (task_limit_kib > 0).then(|| u64::from(task_limit_kib) * 1024);
@@ -166,6 +178,8 @@ pub struct DownloadTask {
     pub legacy_partial: bool,
     #[serde(default)]
     pub speed_limit_kib: u32,
+    #[serde(default)]
+    pub priority: DownloadPriority,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

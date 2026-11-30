@@ -15,7 +15,7 @@ use crate::categories::Category;
 use crate::config::{is_media_url, url_filename, DIRECT_EXTENSIONS};
 use crate::engines::{direct::run_direct, media::run_media};
 use crate::link_refresh::{self, RefreshWork};
-use crate::models::{AppSettings, DownloadRequest, DownloadTask, StateResponse};
+use crate::models::{AppSettings, DownloadPriority, DownloadRequest, DownloadTask, StateResponse};
 use crate::scheduler::{QueueScheduler, SCHEDULE_WAIT};
 
 pub(crate) fn app_config_dir() -> PathBuf {
@@ -118,8 +118,10 @@ impl DownloadManager {
 
     fn state_with_pending(&self, pending: String) -> StateResponse {
         let dir = self.get_download_dir();
-        let mut tasks = self.tasks.lock().unwrap().clone();
-        tasks.reverse();
+        let saved = self.tasks.lock().unwrap();
+        let mut tasks: Vec<_> = saved.iter().filter(|task| task.state == "queued").cloned().collect();
+        tasks.sort_by_key(|task| task.priority);
+        tasks.extend(saved.iter().rev().filter(|task| task.state != "queued").cloned());
         StateResponse {
             download_dir: dir,
             pending_url: pending,
@@ -221,6 +223,34 @@ impl DownloadManager {
 
     pub fn set_task_speed_limit(&self, id: &str, limit_kib: u32) {
         self.update_task(id, |task| task.speed_limit_kib = limit_kib);
+        self.persist_tasks();
+    }
+
+    pub fn set_task_priority(&self, id: &str, priority: DownloadPriority) {
+        let _dispatch = self.dispatch_lock.lock().unwrap();
+        self.update_task(id, |task| task.priority = priority);
+        self.persist_tasks();
+    }
+
+    pub fn move_queued_task(&self, id: &str, target: &str, after: bool) {
+        if id == target {
+            return;
+        }
+        let _dispatch = self.dispatch_lock.lock().unwrap();
+        {
+            let mut tasks = self.tasks.lock().unwrap();
+            let Some(from) = tasks.iter().position(|task| task.id == id && task.state == "queued") else {
+                return;
+            };
+            let Some(to) = tasks.iter().position(|task| {
+                task.id == target && task.state == "queued" && task.priority == tasks[from].priority
+            }) else {
+                return;
+            };
+            let task = tasks.remove(from);
+            let destination = to - usize::from(from < to) + usize::from(after);
+            tasks.insert(destination, task);
+        }
         self.persist_tasks();
     }
 
@@ -380,6 +410,7 @@ impl DownloadManager {
             file_path: String::new(),
             legacy_partial: false,
             speed_limit_kib: 0,
+            priority: DownloadPriority::default(),
         }
     }
 
@@ -461,9 +492,11 @@ impl DownloadManager {
                 status_changed = true;
             }
         }
-        let ready: Vec<_> = tasks.iter_mut()
-            .filter(|task| task.state == "queued" && !active.contains_key(&task.id))
-            .take(if open { slots } else { 0 })
+        let mut waiting: Vec<_> = tasks.iter_mut()
+            .filter(|task| open && slots != 0 && task.state == "queued" && !active.contains_key(&task.id))
+            .collect();
+        waiting.sort_by_key(|task| task.priority);
+        let ready: Vec<_> = waiting.into_iter().take(slots)
             .map(|task| {
                 task.state = "running".into();
                 task.status = "Starting...".into();

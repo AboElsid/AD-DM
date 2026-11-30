@@ -292,6 +292,7 @@ pub enum Icon {
     File,
     Pause,
     Clock,
+    Grip,
     Plus,
 }
 
@@ -331,6 +332,13 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: egui::Pos2, r: f32, co
             painter.circle_stroke(c, r, st);
             painter.line_segment([pt(0.0, -0.55), c], st);
             painter.line_segment([c, pt(0.4, 0.2)], st);
+        }
+        Icon::Grip => {
+            for x in [-0.38, 0.38] {
+                for y in [-0.70, 0.0, 0.70] {
+                    painter.circle_filled(pt(x, y), 1.35, color);
+                }
+            }
         }
         Icon::Folder => {
             painter.add(egui::Shape::closed_line(

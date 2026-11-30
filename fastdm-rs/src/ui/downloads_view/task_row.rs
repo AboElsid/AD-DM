@@ -4,7 +4,7 @@ use eframe::egui::{self, FontId, RichText, Stroke, Vec2};
 
 use crate::config::format_bytes;
 use crate::manager::DownloadManager;
-use crate::models::{AppLanguage, DownloadTask};
+use crate::models::{AppLanguage, DownloadPriority, DownloadTask};
 use crate::ui::arabic::{localize_status, shape_arabic, tr};
 use crate::ui::theme::{gradient_rect, ghost_button, paint_icon, with_alpha, Icon, Palette};
 
@@ -24,6 +24,7 @@ pub(super) fn render_table(
     lang: AppLanguage,
     tasks: &[&DownloadTask],
     view: &mut QueueView,
+    manager: &DownloadManager,
 ) {
     egui::Frame::none()
         .fill(p.card)
@@ -96,7 +97,10 @@ pub(super) fn render_table(
                 .show_rows(ui, ROW_HEIGHT, tasks.len(), |ui, rows| {
                     for index in rows {
                         ui.push_id(&tasks[index].id, |ui| {
-                            task_row(ui, p, lang, tasks[index], view, name_width);
+                            let row = task_row(ui, p, lang, tasks[index], view, name_width);
+                            if tasks[index].state == "queued" {
+                                queue_drop(ui, p, &row, tasks[index], manager);
+                            }
                         });
                     }
                 });
@@ -126,7 +130,7 @@ fn task_row(
     task: &DownloadTask,
     view: &mut QueueView,
     name_width: f32,
-) {
+) -> egui::Response {
     let mut checked = view.selected.contains(&task.id);
     let focused = view.detail.as_ref() == Some(&task.id);
     let fill = if checked || focused { p.nav_active } else { p.card };
@@ -143,10 +147,20 @@ fn task_row(
                 }
             }
 
-            let (tile, _) = ui.allocate_exact_size(Vec2::new(ICON, ROW_HEIGHT), egui::Sense::hover());
+            let waiting = task.state == "queued";
+            let sense = if waiting { egui::Sense::drag() } else { egui::Sense::hover() };
+            let (tile, grip) = ui.allocate_exact_size(Vec2::new(ICON, ROW_HEIGHT), sense);
             let box_rect = egui::Rect::from_center_size(tile.center(), Vec2::splat(32.0));
             ui.painter().rect_filled(box_rect, 8.0, with_alpha(p.accent, 28));
-            paint_icon(ui.painter(), kind_icon(&task.title), box_rect.center(), 7.5, p.accent);
+            if waiting {
+                grip.dnd_set_drag_payload(QueueDrag { id: task.id.clone(), priority: task.priority });
+                let hint = tr(lang, "Drag to reorder within this priority", "اسحب لإعادة الترتيب ضمن هذه الأولوية");
+                grip.on_hover_text(format!("{} · {hint}", priority_label(lang, task.priority)));
+                paint_icon(ui.painter(), Icon::Grip, box_rect.center(), 7.5,
+                    if task.priority == DownloadPriority::High { p.accent } else { p.muted });
+            } else {
+                paint_icon(ui.painter(), kind_icon(&task.title), box_rect.center(), 7.5, p.accent);
+            }
 
             let title = if task.title == "Fetching..." {
                 tr(lang, "Getting file name…", "جاري جلب اسم الملف…")
@@ -192,7 +206,39 @@ fn task_row(
                 RichText::new(eta.as_deref().unwrap_or("—")).monospace().size(12.5).color(p.muted),
             );
         });
-    });
+    }).response
+}
+
+struct QueueDrag {
+    id: String,
+    priority: DownloadPriority,
+}
+
+fn queue_drop(
+    ui: &egui::Ui,
+    p: Palette,
+    row: &egui::Response,
+    task: &DownloadTask,
+    manager: &DownloadManager,
+) {
+    let Some(drag) = row.dnd_hover_payload::<QueueDrag>() else { return };
+    if drag.id == task.id || drag.priority != task.priority {
+        return;
+    }
+    let after = ui.ctx().pointer_interact_pos().is_some_and(|pointer| pointer.y >= row.rect.center().y);
+    let y = if after { row.rect.bottom() } else { row.rect.top() };
+    ui.painter().hline(row.rect.x_range(), y, Stroke::new(2.0_f32, p.accent));
+    if let Some(drag) = row.dnd_release_payload::<QueueDrag>() {
+        manager.move_queued_task(&drag.id, &task.id, after);
+    }
+}
+
+fn priority_label(lang: AppLanguage, priority: DownloadPriority) -> String {
+    match priority {
+        DownloadPriority::High => tr(lang, "High", "عالية"),
+        DownloadPriority::Normal => tr(lang, "Normal", "عادية"),
+        DownloadPriority::Low => tr(lang, "Low", "منخفضة"),
+    }
 }
 
 fn status_pill(ui: &mut egui::Ui, text: String, color: egui::Color32) {
@@ -390,6 +436,20 @@ pub(super) fn render_details(
             }
 
             if task.state != "done" {
+                ui.horizontal(|ui| {
+                    ui.label(tr(lang, "Queue priority", "أولوية التحميل"));
+                    let mut priority = task.priority;
+                    egui::ComboBox::from_id_salt((&task.id, "queue_priority"))
+                        .selected_text(priority_label(lang, priority))
+                        .show_ui(ui, |ui| {
+                            for option in DownloadPriority::ALL {
+                                ui.selectable_value(&mut priority, option, priority_label(lang, option));
+                            }
+                        });
+                    if priority != task.priority {
+                        manager.set_task_priority(&task.id, priority);
+                    }
+                });
                 ui.horizontal_wrapped(|ui| {
                     ui.label(tr(lang, "Task speed limit (KB/s)", "حد سرعة التحميل (كيلوبايت/ث)"));
                     let mut limit = task.speed_limit_kib;

@@ -158,7 +158,7 @@ pub fn render_downloads_view(
     if visible.is_empty() {
         render_empty(ui, p, lang, tasks.is_empty());
     } else {
-        render_table(ui, p, lang, &visible, view);
+        render_table(ui, p, lang, &visible, view, manager);
     }
     open_composer
 }
