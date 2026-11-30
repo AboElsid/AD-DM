@@ -316,6 +316,11 @@ pub fn render_settings_view(
 
         changed |= schedule_settings(ui, p, lang, &mut settings.schedule);
         ui.add_space(18.0);
+        #[cfg(windows)]
+        {
+            changed |= startup_settings(ui, p, lang, settings);
+            ui.add_space(18.0);
+        }
         group(ui, p, Icon::Clock, &tr(lang, "Download history", "سجل التحميلات"), |ui| {
             row(
                 ui, p, &tr(lang, "Maximum history records", "الحد الأقصى لسجلات التحميل"),
@@ -519,6 +524,38 @@ fn schedule_settings(
         });
     });
     *schedule != before
+}
+
+#[cfg(windows)]
+fn startup_settings(ui: &mut egui::Ui, p: Palette, lang: AppLanguage, settings: &mut AppSettings) -> bool {
+    let mut changed = false;
+    let error_id = egui::Id::new("start_with_windows_error");
+    group(ui, p, Icon::Sliders, &tr(lang, "Startup", "بدء التشغيل"), |ui| {
+        let error = ui.data(|data| data.get_temp::<bool>(error_id).unwrap_or(false));
+        let hint = if error {
+            tr(lang, "Could not change the Windows startup registration.", "تعذّر تغيير تسجيل بدء التشغيل في ويندوز.")
+        } else {
+            tr(lang, "Launch AD-DM when you sign in to Windows.", "شغّل AD-DM عند تسجيل الدخول إلى ويندوز.")
+        };
+        row(ui, p, &tr(lang, "Start with Windows", "التشغيل مع ويندوز"), &hint, false, |ui| {
+            let mut value = settings.start_with_windows;
+            if toggle(ui, p, &mut value) {
+                let result = crate::startup::set_registered(value);
+                if result.is_ok() {
+                    settings.start_with_windows = value;
+                    changed = true;
+                }
+                ui.data_mut(|data| data.insert_temp(error_id, result.is_err()));
+                ui.ctx().request_repaint();
+            }
+        });
+        row(
+            ui, p, &tr(lang, "Start minimized to tray", "البدء مصغّراً إلى علبة النظام"),
+            &tr(lang, "Open AD-DM from its tray icon after launch.", "افتح AD-DM من أيقونته في علبة النظام بعد التشغيل."),
+            true, |ui| changed |= toggle(ui, p, &mut settings.start_minimized_to_tray),
+        );
+    });
+    changed
 }
 
 fn time_control(ui: &mut egui::Ui, lang: AppLanguage, minute_of_day: &mut u16) {

@@ -72,6 +72,17 @@ impl AdDmApp {
         rt_handle: tokio::runtime::Handle,
     ) -> Self {
         let settings = manager.get_settings();
+        #[cfg(windows)]
+        let settings = {
+            let mut settings = settings;
+            if let Ok(registered) = crate::startup::registered() {
+                if settings.start_with_windows != registered {
+                    settings.start_with_windows = registered;
+                    manager.save_settings(settings.clone());
+                }
+            }
+            settings
+        };
         crate::ui::arabic::install_arabic_font(&cc.egui_ctx);
         apply_theme(&cc.egui_ctx, settings.theme);
         #[cfg(windows)]
@@ -133,7 +144,7 @@ impl eframe::App for AdDmApp {
         #[cfg(windows)]
         if let Some(tray) = &mut self.tray {
             tray.attach_window(frame, ctx);
-            if tray.process(ctx, show) {
+            if tray.process(ctx, show, self.settings.start_minimized_to_tray) {
                 ctx.request_repaint_after(Duration::from_millis(300));
                 return;
             }

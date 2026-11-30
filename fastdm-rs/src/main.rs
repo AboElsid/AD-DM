@@ -18,6 +18,8 @@ mod notifications;
 mod server;
 mod scheduler;
 mod site_grabber;
+#[cfg(windows)]
+mod startup;
 mod queue_store;
 mod ui;
 #[cfg(windows)]
@@ -179,11 +181,16 @@ fn main() {
     let listener = std::net::TcpListener::bind(&addr);
     let arg = std::env::args().nth(1);
     let headless = arg.as_deref() == Some("--headless");
+    let windows_launch = arg.as_deref() == Some("--startup");
+    let protocol_request = arg.as_deref().and_then(parse_protocol_arg);
     let Ok(listener) = listener else {
+        if windows_launch {
+            return;
+        }
         let _ = rt.block_on(async {
             let client = reqwest::Client::new();
-            let request = if let Some(req) = arg.as_deref().and_then(parse_protocol_arg) {
-                client.post(format!("http://{addr}/download")).json(&req)
+            let request = if let Some(req) = &protocol_request {
+                client.post(format!("http://{addr}/download")).json(req)
             } else {
                 client.post(format!("http://{addr}/api/show"))
             };
@@ -199,14 +206,15 @@ fn main() {
         manager.dispatch();
     }
 
-    if let Some(arg) = arg {
-        if let Some(req) = parse_protocol_arg(&arg) {
-            let _guard = rt_handle.enter();
-            if req.open_only {
-                manager.set_pending_url(req.url);
-            } else {
-                manager.enqueue(req);
-            }
+    #[cfg(windows)]
+    let protocol_launch = protocol_request.is_some();
+    if let Some(req) = protocol_request {
+        let _guard = rt_handle.enter();
+        manager.request_window();
+        if req.open_only {
+            manager.set_pending_url(req.url);
+        } else {
+            manager.enqueue(req);
         }
     }
 
@@ -239,7 +247,9 @@ fn main() {
             .with_inner_size([1080.0, 700.0])
             .with_min_inner_size([840.0, 540.0]);
     #[cfg(windows)]
-    let viewport = viewport.with_drag_and_drop(false);
+    let viewport = viewport
+        .with_drag_and_drop(false)
+        .with_active(protocol_launch || !manager.get_settings().start_minimized_to_tray);
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()

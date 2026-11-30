@@ -29,6 +29,7 @@ pub struct BackgroundTray {
     hidden: bool,
     quitting: bool,
     attached: bool,
+    startup_pending: bool,
 }
 
 impl BackgroundTray {
@@ -56,6 +57,7 @@ impl BackgroundTray {
             hidden: false,
             quitting: false,
             attached: false,
+            startup_pending: true,
         })
     }
 
@@ -102,7 +104,7 @@ impl BackgroundTray {
         }));
     }
 
-    pub fn process(&mut self, ctx: &egui::Context, show: bool) -> bool {
+    pub fn process(&mut self, ctx: &egui::Context, show: bool, start_minimized: bool) -> bool {
         let show = SHOW.swap(false, Ordering::AcqRel) || show;
         if QUIT.swap(false, Ordering::AcqRel) {
             self.quitting = true;
@@ -110,6 +112,10 @@ impl BackgroundTray {
         }
         if self.quitting {
             return false;
+        }
+        if self.attached && std::mem::take(&mut self.startup_pending) && start_minimized && !show {
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            self.hidden = true;
         }
         if self.attached && ctx.input(|input| input.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);

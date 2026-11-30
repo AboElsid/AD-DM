@@ -69,6 +69,10 @@ pub struct AppSettings {
     #[serde(default = "default_history_limit")]
     pub history_limit: u32,
     #[serde(default)]
+    pub start_with_windows: bool,
+    #[serde(default)]
+    pub start_minimized_to_tray: bool,
+    #[serde(default)]
     pub auto_categorize: bool,
     #[serde(default = "crate::categories::default_category_names")]
     pub category_names: [String; 6],
@@ -100,6 +104,8 @@ impl Default for AppSettings {
             custom_user_agent: String::new(),
             cookies_from_browser: Default::default(),
             history_limit: default_history_limit(),
+            start_with_windows: false,
+            start_minimized_to_tray: false,
             auto_categorize: false,
             category_names: crate::categories::default_category_names(),
             audio_bitrate: "192K".to_string(),
