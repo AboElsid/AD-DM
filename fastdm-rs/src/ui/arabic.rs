@@ -184,6 +184,15 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
     if raw == crate::browser_session::SESSION_REDIRECT {
         return tr(lang, raw, "تعذّر متابعة إعادة التوجيه باستخدام جلسة المتصفح");
     }
+    if raw == crate::engines::media::MEDIA_UNSUPPORTED {
+        return tr(lang, raw, "لم يُعثر على وسائط قابلة للتحميل. جرّب رابط الفيديو أو الصوت نفسه");
+    }
+    if raw == crate::engines::media::MEDIA_SIGN_IN {
+        return tr(lang, raw, "تتطلب الوسائط تسجيل الدخول في المتصفح");
+    }
+    if raw == crate::engines::media::MEDIA_DRM {
+        return tr(lang, raw, "الوسائط محمية بإدارة الحقوق الرقمية (DRM)");
+    }
     if raw == crate::browser_session::MEDIA_COOKIES_FAILED {
         return tr(lang, raw, "تعذّرت على yt-dlp قراءة ملفات تعريف الارتباط من المتصفح");
     }

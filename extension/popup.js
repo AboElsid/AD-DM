@@ -13,12 +13,13 @@ chrome.runtime.sendMessage({ type: "FASTDM_PING" }, (res) => {
 
 async function sendCurrentTab(mode) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.url) return;
+  if (!/^https?:\/\//.test(tab?.url || "")) return;
+  const playing = await chrome.tabs.sendMessage(tab.id, { type: "FASTDM_MEDIA_PAGE" }).catch(() => null);
   chrome.runtime.sendMessage(
     {
       type: "FASTDM_DOWNLOAD",
       payload: {
-        url: tab.url,
+        url: playing?.url || tab.url,
         mode,
         quality: "Best Available",
         title: tab.title || "",
@@ -42,6 +43,19 @@ document.getElementById("dl-video").addEventListener("click", () => sendCurrentT
 document.getElementById("dl-mp3").addEventListener("click", () => sendCurrentTab("Audio (MP3)"));
 
 const message = (name) => chrome.i18n.getMessage(name);
+
+const capture = document.getElementById("capture-downloads");
+const captureSetting = document.getElementById("capture-setting");
+captureSetting.dir = chrome.i18n.getUILanguage().startsWith("ar") ? "rtl" : "ltr";
+document.getElementById("capture-label").textContent = message("captureDownloads");
+chrome.storage.local.get({ captureDownloads: true }).then(({ captureDownloads }) => {
+  capture.checked = captureDownloads;
+  capture.disabled = false;
+}).catch(() => {});
+capture.addEventListener("change", () => {
+  const requested = capture.checked;
+  chrome.storage.local.set({ captureDownloads: requested }).catch(() => { capture.checked = !requested; });
+});
 
 async function listTabStreams() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -75,12 +89,11 @@ async function listTabStreams() {
       button.onclick = async () => {
         button.disabled = true;
         try {
-          const pathname = new URL(stream.url).pathname;
           const result = await chrome.runtime.sendMessage({
             type: "FASTDM_DOWNLOAD",
             payload: {
               url: stream.url,
-              mode: /\.mp4$/i.test(pathname) ? "Direct File (8x)" : "Auto / Video (MP4)",
+              mode: ["HLS", "DASH"].includes(stream.kind) ? "Auto / Video (MP4)" : "Direct File (8x)",
               title: tab.title || "",
               referer: tab.url,
               page_url: tab.url,

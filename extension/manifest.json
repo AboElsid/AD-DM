@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "AD-DM — Universal Video, Movie & Audio Downloader",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "default_locale": "en",
-  "description": "Download videos, movies, series (HLS/MP4), music (MP3), Twitter, Facebook & files from ANY website.",
-  "permissions": ["contextMenus", "activeTab", "webRequest", "alarms", "storage"],
+  "description": "Send browser downloads to AD-DM and save video, audio and detected streams from supported sites.",
+  "permissions": ["contextMenus", "activeTab", "webRequest", "alarms", "storage", "downloads"],
   "optional_permissions": ["cookies"],
   "host_permissions": ["<all_urls>"],
   "background": {

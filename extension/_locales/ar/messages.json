@@ -1,4 +1,6 @@
 {
+  "downloadFacebookVideo": { "message": "تحميل فيديو فيسبوك ده باستخدام AD-DM" },
+  "captureDownloads": { "message": "إرسال تحميلات المتصفح إلى AD-DM تلقائيًا" },
   "sessionMenuTitle": { "message": "التحميل باستخدام جلسة المتصفح في AD-DM" },
   "sessionQueued": { "message": "تمت إضافة التحميل باستخدام جلسة المتصفح إلى AD-DM" },
   "sessionOriginRequired": { "message": "استخدم رابط تحميل من الموقع الآمن نفسه الذي فُتحت فيه هذه الصفحة." },

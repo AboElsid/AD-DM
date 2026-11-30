@@ -13,6 +13,10 @@ use crate::manager::DownloadManager;
 use crate::models::DownloadTask;
 use crate::network_settings::{self, ProxyRoute, INVALID_NETWORK_SETTINGS, MEDIA_PROXY_FAILED};
 
+pub const MEDIA_UNSUPPORTED: &str = "No downloadable media found; try a video or audio link";
+pub const MEDIA_SIGN_IN: &str = "This media needs a signed-in browser session";
+pub const MEDIA_DRM: &str = "This media uses DRM protection";
+
 pub async fn run_media(
     manager: Arc<DownloadManager>,
     task: DownloadTask,
@@ -125,7 +129,9 @@ pub async fn run_media(
             "360p" => "bestvideo[height<=360]+bestaudio/best[height<=360]/best",
             _ => "bestvideo+bestaudio/best",
         };
-        cmd.args(["-f", fmt, "--merge-output-format", "mp4"]);
+        cmd.args([
+            "-f", fmt, "-S", "res,vcodec:h264,acodec:aac", "--merge-output-format", "mp4/mkv",
+        ]);
     }
 
     if task.subtitles && !is_audio {
@@ -281,6 +287,17 @@ pub async fn run_media(
                 let detail = error.to_ascii_lowercase();
                 t.status = if cookie_browser.is_some() && (detail.contains("cookie") || detail.contains("dpapi")) {
                     MEDIA_COOKIES_FAILED.into()
+                } else if detail.contains("drm protected") || detail.contains("drm protection") {
+                    t.state = "error".into();
+                    MEDIA_DRM.into()
+                } else if detail.contains("unsupported url") || detail.contains("no video formats found") {
+                    t.state = "error".into();
+                    MEDIA_UNSUPPORTED.into()
+                } else if detail.contains("login required") || detail.contains("log in")
+                    || detail.contains("login to") || detail.contains("sign in")
+                {
+                    t.state = "error".into();
+                    MEDIA_SIGN_IN.into()
                 } else if private_proxy {
                     MEDIA_PROXY_FAILED.into()
                 } else if error.is_empty() {

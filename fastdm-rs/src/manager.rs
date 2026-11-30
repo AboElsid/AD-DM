@@ -13,7 +13,7 @@ use crate::{completion::{PowerRequest, QueueCompletion}, models::CompletionActio
 
 use crate::categories::Category;
 use crate::browser_session::BrowserSession;
-use crate::config::{is_media_url, url_filename, DIRECT_EXTENSIONS};
+use crate::config::{is_direct_file_url, is_media_url, url_filename};
 use crate::engines::{direct::run_direct, media::run_media};
 use crate::file_integrity::{self, HashStatus};
 #[cfg(windows)]
@@ -46,6 +46,7 @@ pub struct DownloadManager {
     pause_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
     scheduler: Mutex<QueueScheduler>,
     browser_sessions: Mutex<HashMap<String, BrowserSession>>,
+    captured_responses: Mutex<HashMap<String, (std::time::Instant, reqwest::Response)>>,
     live_ext: Mutex<Option<(String, String)>>,
     #[cfg(windows)]
     completion: Mutex<QueueCompletion>,
@@ -77,6 +78,7 @@ impl DownloadManager {
             pause_flags: Mutex::new(HashMap::new()),
             scheduler: Mutex::new(QueueScheduler::default()),
             browser_sessions: Mutex::new(HashMap::new()),
+            captured_responses: Mutex::new(HashMap::new()),
             live_ext: Mutex::new(None),
             #[cfg(windows)]
             completion: Mutex::new(QueueCompletion::default()),
@@ -345,6 +347,7 @@ impl DownloadManager {
 
     pub fn cancel_task(&self, id: &str) {
         let _dispatch = self.dispatch_lock.lock().unwrap();
+        self.take_captured_response(id);
         self.scheduler.lock().unwrap().held.remove(id);
         if let Some(flag) = self.cancels.lock().unwrap().get(id) {
             flag.store(true, Ordering::Relaxed);
@@ -370,6 +373,7 @@ impl DownloadManager {
             task.id != id
         });
         self.browser_sessions.lock().unwrap().remove(id);
+        self.take_captured_response(id);
         self.persist_tasks();
     }
 
@@ -465,6 +469,45 @@ impl DownloadManager {
         id
     }
 
+    pub async fn enqueue_captured_download(
+        self: &Arc<Self>,
+        request: DownloadRequest,
+        response: reqwest::Response,
+    ) -> std::io::Result<String> {
+        let settings = self.get_settings();
+        let task = self.make_task(request, &settings);
+        let directory = std::path::Path::new(&task.save_dir);
+        tokio::fs::create_dir_all(directory).await?;
+        let probe = directory.join(format!(".{}.addm-check", task.id));
+        tokio::fs::OpenOptions::new().write(true).create_new(true).open(&probe).await?;
+        tokio::fs::remove_file(probe).await?;
+        let id = task.id.clone();
+        {
+            let _dispatch = self.dispatch_lock.lock().unwrap();
+            let mut captured = self.captured_responses.lock().unwrap();
+            // Park only a small number of live responses while the desktop queue is busy.
+            if captured.len() >= 8 {
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
+            let mut tasks = self.tasks.lock().unwrap();
+            tasks.push(task);
+            let saved = self.store.lock().unwrap().save(&tasks, settings.history_limit);
+            if let Err(error) = saved {
+                tasks.pop();
+                return Err(std::io::Error::other(error.to_string()));
+            }
+            captured.insert(id.clone(), (std::time::Instant::now(), response));
+            #[cfg(windows)]
+            { self.completion.lock().unwrap().pending = None; }
+        }
+        self.dispatch();
+        Ok(id)
+    }
+
+    pub fn take_captured_response(&self, id: &str) -> Option<reqwest::Response> {
+        self.captured_responses.lock().unwrap().remove(id).map(|(_, response)| response)
+    }
+
     pub fn enqueue_batch(self: &Arc<Self>, requests: Vec<DownloadRequest>) -> Vec<String> {
         let settings = self.get_settings();
         let tasks: Vec<_> = requests.into_iter().map(|req| self.make_task(req, &settings)).collect();
@@ -484,13 +527,15 @@ impl DownloadManager {
 
     fn make_task(&self, req: DownloadRequest, settings: &AppSettings) -> DownloadTask {
         let id = Uuid::new_v4().to_string();
-        let low = req.url.to_lowercase();
-        let is_hls_or_dash = low.contains(".m3u8") || low.contains(".mpd");
+        let is_hls_or_dash = link_refresh::web_url(&req.url).is_some_and(|url| {
+            let path = url.path().to_ascii_lowercase();
+            path.ends_with(".m3u8") || path.ends_with(".mpd")
+        });
         let use_direct = req.mode == "Direct File (8x)"
             || (req.mode == "Auto / Video (MP4)"
                 && !is_hls_or_dash
                 && !is_media_url(&req.url)
-                && DIRECT_EXTENSIONS.iter().any(|ext| low.contains(ext)));
+                && is_direct_file_url(&req.url));
 
         let badge = if use_direct {
             "DIRECT RUST".to_string()
@@ -603,6 +648,9 @@ impl DownloadManager {
 
     pub fn dispatch(self: &Arc<Self>) {
         let _dispatch = self.dispatch_lock.lock().unwrap();
+        self.captured_responses.lock().unwrap().retain(|_, (received, _)| {
+            received.elapsed() < std::time::Duration::from_secs(15)
+        });
         let active = self.cancels.lock().unwrap();
         let settings = self.get_settings();
         let max_concurrent = settings.max_concurrent.clamp(1, 8);

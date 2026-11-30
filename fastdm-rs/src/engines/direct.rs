@@ -24,6 +24,7 @@ pub async fn run_direct(
     rate: Option<u64>,
 ) {
     let task_id = task.id.clone();
+    let mut captured_response = manager.take_captured_response(&task_id);
     let settings = manager.get_settings();
     let browser_session = manager.browser_session(&task_id);
     if task.requires_browser_session && !browser_session.as_ref().is_some_and(|session| {
@@ -131,9 +132,12 @@ pub async fn run_direct(
             });
         }
 
-        let response = tokio::select! {
-            response = req.send() => response,
-            () = super::wait_for_interrupt(&cancel, &pause) => continue,
+        let response = match captured_response.take().filter(|_| existing_bytes == 0) {
+            Some(response) => Ok(response),
+            None => tokio::select! {
+                response = req.send() => response,
+                () = super::wait_for_interrupt(&cancel, &pause) => continue,
+            },
         };
         let resp = match response {
             Ok(r) if matches!(r.status(), reqwest::StatusCode::OK | reqwest::StatusCode::PARTIAL_CONTENT) => r,

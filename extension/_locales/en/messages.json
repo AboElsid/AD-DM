@@ -1,4 +1,6 @@
 {
+  "downloadFacebookVideo": { "message": "Download this Facebook video with AD-DM" },
+  "captureDownloads": { "message": "Send browser downloads to AD-DM" },
   "sessionMenuTitle": { "message": "Download with AD-DM using browser session" },
   "sessionQueued": { "message": "Authenticated download queued in AD-DM" },
   "sessionOriginRequired": { "message": "Use a download link from the same secure website as this page." },

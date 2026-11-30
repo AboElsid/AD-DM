@@ -6,7 +6,9 @@
   const KNOWN_MEDIA_HOSTS = [
     "youtube.com", "facebook.com", "fb.watch", "twitter.com", "x.com",
     "tiktok.com", "instagram.com", "soundcloud.com", "vimeo.com",
-    "twitch.tv", "reddit.com", "dailymotion.com", "anghami.com"
+    "twitch.tv", "reddit.com", "dailymotion.com", "dai.ly", "bilibili.com",
+    "bandcamp.com", "mixcloud.com", "rumble.com", "odysee.com", "kick.com",
+    "threads.com", "threads.net", "anghami.com"
   ];
 
   const ICONS = {
@@ -39,6 +41,56 @@
       h.includes("tiktok.com") ||
       h.includes("reddit.com")
     );
+  }
+
+  function isFacebook(hostname) {
+    return hostname === "facebook.com" || hostname.endsWith(".facebook.com");
+  }
+
+  function facebookVideoUrl(href) {
+    try {
+      const url = new URL(href, location.href);
+      if (url.protocol !== "https:" || !isFacebook(url.hostname) || url.username || url.password) return "";
+      const id = url.searchParams.get("v");
+      if (["/watch", "/watch/", "/video.php"].includes(url.pathname) && /^\d+$/.test(id || "")) {
+        return `https://www.facebook.com/watch/?v=${id}`;
+      }
+      if (!/^\/(?:reels?\/\d+|(?:[^/]+\/)?videos\/\d+|share\/[vr]\/[\w-]+)\/?$/.test(url.pathname)) return "";
+      return url.origin + url.pathname;
+    } catch {
+      return "";
+    }
+  }
+
+  function facebookPlayerUrl(video) {
+    const page = facebookVideoUrl(location.href);
+    if (page) return page;
+    const post = video.closest('article, [role="article"], [data-pagelet^="FeedUnit"]');
+    if (!post) return "";
+    const links = new Set([...post.querySelectorAll("a[href]")]
+      .map((link) => facebookVideoUrl(link.href)).filter(Boolean));
+    return links.size === 1 ? links.values().next().value : "";
+  }
+
+  function mountFacebookVideoButtons() {
+    for (const video of document.querySelectorAll("video")) {
+      const host = video.parentElement;
+      if (!host || host.querySelector(":scope > .fastdm-facebook-btn") || !facebookPlayerUrl(video)) continue;
+      if (getComputedStyle(host).position === "static") host.style.position = "relative";
+      const button = document.createElement("button");
+      button.className = "fastdm-x-video-btn fastdm-facebook-btn";
+      button.type = "button";
+      button.title = chrome.i18n.getMessage("downloadFacebookVideo");
+      button.setAttribute("aria-label", button.title);
+      button.innerHTML = ICONS.logo;
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const url = facebookPlayerUrl(video);
+        if (url) triggerDownload({ url });
+      });
+      host.appendChild(button);
+    }
   }
 
   function mountXNativeButtons() {
@@ -180,7 +232,7 @@
     if (includeStreams && sniffedStreams.length > 0) {
       sniffedStreams.slice(0, 6).forEach((s, i) => {
         const icon = s.kind === "AUDIO" ? ICONS.audio : ICONS.stream;
-        const mode = s.kind === "AUDIO" ? "Audio (MP3)" : "Auto / Video (MP4)";
+        const mode = ["HLS", "DASH"].includes(s.kind) ? "Auto / Video (MP4)" : "Direct File (8x)";
         html += `<button class="fastdm-opt fastdm-stream-btn" data-idx="${i}" data-mode="${mode}">${icon}<span>${s.label} #${i + 1}</span></button>`;
       });
       html += `<div class="fastdm-divider"></div>`;
@@ -331,6 +383,7 @@
     } else if (isSocialFeedSite()) {
       const p = location.pathname;
       const isPostPage = /\/(reel|reels|videos|watch|p|video|comments)\b/i.test(p);
+      if (isFacebook(location.hostname)) mountFacebookVideoButtons();
       if (isPostPage) {
         mountFloatingPill();
       } else {
@@ -347,6 +400,14 @@
   });
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg.type === "FASTDM_MEDIA_PAGE" && sender.id === chrome.runtime.id) {
+      const video = [...document.querySelectorAll("video")].find((player) => {
+        const rect = player.getBoundingClientRect();
+        return !player.paused && rect.width > 0 && rect.height > 0
+          && rect.bottom > 0 && rect.top < innerHeight;
+      });
+      sendResponse({ url: isFacebook(location.hostname) && video ? facebookPlayerUrl(video) : "" });
+    }
     if (msg.type === "FASTDM_FIND_REFRESH_LINK") {
       const page = new URL(location.href);
       page.hash = "";

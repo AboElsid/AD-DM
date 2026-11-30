@@ -37,6 +37,7 @@ pub fn build_router(manager: Arc<DownloadManager>) -> Router {
         .route("/api/state", get(get_state))
         .route("/download", post(enqueue_download))
         .route("/api/browser-download", post(enqueue_browser_download))
+        .route("/api/download-handoff", post(accept_download_handoff))
         .route("/api/batch", post(enqueue_batch))
         .route("/api/refresh/pending", post(pending_refreshes))
         .route("/api/refresh/complete", post(complete_refresh))
@@ -88,6 +89,20 @@ async fn complete_refresh(
         StatusCode::NO_CONTENT
     } else {
         StatusCode::CONFLICT
+    }
+}
+
+async fn accept_download_handoff(
+    State(manager): State<Arc<DownloadManager>>,
+    headers: HeaderMap,
+    Json(download): Json<super::download_handoff::DownloadHandoff>,
+) -> impl IntoResponse {
+    let Some(origin) = extension_origin(&headers) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    match download.accept(manager, origin).await {
+        Ok(id) => Json(json!({ "status": "queued", "id": id })).into_response(),
+        Err(status) => status.into_response(),
     }
 }
 

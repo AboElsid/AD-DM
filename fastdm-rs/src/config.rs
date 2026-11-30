@@ -9,6 +9,7 @@ pub const MEDIA_DOMAINS: &[&str] = &[
     "youtu.be",
     "facebook.com",
     "fb.watch",
+    "fb.com",
     "tiktok.com",
     "instagram.com",
     "twitter.com",
@@ -19,10 +20,21 @@ pub const MEDIA_DOMAINS: &[&str] = &[
     "soundcloud.com",
     "dailymotion.com",
     "bilibili.com",
+    "bandcamp.com",
+    "mixcloud.com",
+    "rumble.com",
+    "odysee.com",
+    "kick.com",
+    "threads.net",
+    "threads.com",
+    "dai.ly",
 ];
 
 pub const DIRECT_EXTENSIONS: &[&str] = &[
     ".zip", ".rar", ".7z", ".exe", ".msi", ".iso", ".pdf", ".dmg", ".tar.gz", ".apk", ".bin",
+    ".tar", ".gz", ".xz", ".bz2", ".zst", ".torrent", ".deb", ".rpm", ".msix", ".msixbundle",
+    ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".epub",
+    ".csv", ".txt", ".json", ".xml", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg",
 ];
 
 pub fn ytdlp_path() -> String {
@@ -84,8 +96,20 @@ pub fn ffmpeg_location() -> Option<String> {
 }
 
 pub fn is_media_url(url: &str) -> bool {
-    let low = url.to_lowercase();
-    MEDIA_DOMAINS.iter().any(|d| low.contains(d))
+    reqwest::Url::parse(url).ok().is_some_and(|url| {
+        url.host_str().is_some_and(|host| {
+            MEDIA_DOMAINS.iter().any(|domain| {
+                host == *domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.'))
+            })
+        })
+    })
+}
+
+pub fn is_direct_file_url(url: &str) -> bool {
+    reqwest::Url::parse(url).ok().is_some_and(|url| {
+        let path = url.path().to_ascii_lowercase();
+        DIRECT_EXTENSIONS.iter().any(|extension| path.ends_with(extension))
+    })
 }
 
 pub fn format_bytes(bytes: u64) -> String {

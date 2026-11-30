@@ -1,3 +1,5 @@
+importScripts("download-handoff.js");
+
 const BRIDGE_URL = "http://127.0.0.1:47890";
 
 let lastHelloAt = 0;
@@ -25,6 +27,8 @@ function sendHello(force = false) {
 }
 
 sendHello(true);
+
+installDownloadHandoff(BRIDGE_URL);
 
 const tabStreams = new Map();
 const streamStoragePrefix = "streams:";
@@ -164,14 +168,13 @@ chrome.tabs.onActivated.addListener(() => {
 function classifyStream(url, contentType = "") {
   const ct = (contentType || "").toLowerCase();
   const low = url.pathname.toLowerCase();
-  if (low.includes(".m3u8") || ct.includes("mpegurl")) return { kind: "HLS", label: "HLS Stream (.m3u8)" };
-  if (low.includes(".mpd") || ct.includes("dash+xml")) return { kind: "DASH", label: "DASH Stream (.mpd)" };
-  if (low.includes(".mp3") || ct.includes("audio/mpeg")) return { kind: "AUDIO", label: "Audio (.mp3)" };
-  if (low.includes(".m4a") || low.includes(".aac") || low.includes(".flac") || low.includes(".ogg") || ct.startsWith("audio/")) {
-    return { kind: "AUDIO", label: "Audio Stream" };
+  if (low.endsWith(".m3u8") || ct.includes("mpegurl")) return { kind: "HLS", label: "HLS playlist" };
+  if (low.endsWith(".mpd") || ct.includes("dash+xml")) return { kind: "DASH", label: "DASH manifest" };
+  if (/\.(mp3|m4a|aac|flac|ogg|opus|wav|weba)$/.test(low) || ct.startsWith("audio/")) {
+    return { kind: "AUDIO", label: "Audio file" };
   }
-  if (low.includes(".mp4") || low.includes(".mkv") || low.includes(".webm") || ct.startsWith("video/")) {
-    return { kind: "VIDEO", label: "Video File (.mp4)" };
+  if (/\.(mp4|m4v|mkv|webm|mov|ogv)$/.test(low) || ct.startsWith("video/")) {
+    return { kind: "VIDEO", label: "Video file" };
   }
   return null;
 }
@@ -375,7 +378,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     }
     return;
   }
-  const url = info.linkUrl || info.srcUrl || info.pageUrl || tab?.url;
+  const url = [info.linkUrl, info.srcUrl, info.frameUrl, info.pageUrl, tab?.url]
+    .map(pageKey).find(Boolean);
   if (!url) return;
   const isMp3 = info.menuItemId === "fastdm-mp3";
   const payload = {

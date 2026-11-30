@@ -4,13 +4,14 @@ Fast, native Windows download manager by **DR.AD (AD Studio) — AboElsid**, bui
 
 ## Features
 - **Native GPU-rendered Windows UI** with ultra-low RAM usage.
+- **Automatic browser downloads** from Chrome and Edge. AD-DM can take over replayable HTTP(S) file downloads, including links with no file extension.
 - **Resumable Direct Downloads** (`.fastdm.part` byte-range resume + auto-retry).
 - **Media Downloads** via `yt-dlp` + `FFmpeg` (YouTube, X/Twitter, Facebook, TikTok, HLS/DASH, MP3 extraction, clip trimming, subtitles).
 - **Persistent Download Queue** (`queue.sqlite3`) with automatic restart recovery, up to three active downloads, and migration from `tasks.json`.
 - **Batch Downloads:** Paste a list of direct HTTP(S) links in the app, or select URL text in Chrome or Edge and choose **Queue selected links in AD-DM**.
 - **Background Downloads:** Close the window to keep downloads running in the Windows notification area. Use the tray menu to reopen AD-DM or quit.
 - **Full English & Arabic UI** with embedded `IBM Plex Sans Arabic` font.
-- **Chrome / Edge Extension** with native YouTube button, right-click download, and `addm://` protocol launch.
+- **Chrome / Edge Extension** with buttons on supported YouTube and Facebook video pages, a list of detected media, right-click download, and `addm://` protocol launch.
 
 ## Privacy, Security & Transparency
 - **100% Open Source & Zero Telemetry:** AD-DM collects no personal data, no browsing history, and no analytics of any kind.
@@ -32,6 +33,10 @@ Requires `yt-dlp` and `ffmpeg` in `PATH` (or alongside the executable in `runtim
 1. Open `chrome://extensions` (or `edge://extensions`)
 2. Enable **Developer mode**
 3. Click **Load unpacked** and select the `extension/` folder
+
+Keep AD-DM running while you download from the browser. You can turn off **Send browser downloads to AD-DM** in the extension popup. Downloads stay with the browser when AD-DM is closed or cannot fetch the same file. Reload an already installed extension from the browser extensions page to grant the new downloads permission.
+
+For video and audio, use the extension popup or the AD-DM button on the video page. The popup also lists detected HLS, DASH, video and audio sources. Site support depends on yt-dlp. Its update control is under **Settings → Downloads**.
 
 ## Developer & Support
 - **Developer:** DR.AD (AD Studio) — AboElsid
