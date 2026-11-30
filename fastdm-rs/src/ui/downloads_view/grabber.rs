@@ -79,7 +79,6 @@ impl SiteGrabber {
                 egui::Frame::window(&ctx.style())
                     .fill(p.card)
                     .rounding(8.0)
-                    .stroke(egui::Stroke::new(1.0_f32, p.card_border))
                     .inner_margin(egui::Margin::same(16.0)),
             )
             .show(ctx, |ui| {

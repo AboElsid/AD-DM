@@ -34,8 +34,8 @@ pub fn palette(theme: AppTheme) -> Palette {
             sidebar: Color32::from_rgb(32, 32, 34),
             card: Color32::from_rgb(40, 40, 43),
             card_hover: Color32::from_rgb(50, 50, 54),
-            card_border: Color32::from_rgb(58, 58, 63),
-            input_bg: Color32::from_rgb(24, 24, 26),
+            card_border: Color32::from_rgb(46, 46, 50),
+            input_bg: Color32::from_rgb(36, 36, 39),
             text: Color32::from_rgb(244, 244, 245),
             muted: Color32::from_rgb(158, 158, 166),
             accent: Color32::from_rgb(38, 132, 235),
@@ -51,8 +51,8 @@ pub fn palette(theme: AppTheme) -> Palette {
             sidebar: Color32::from_rgb(22, 23, 26),
             card: Color32::from_rgb(24, 25, 28),
             card_hover: Color32::from_rgb(34, 35, 39),
-            card_border: Color32::from_rgb(52, 54, 58),
-            input_bg: Color32::from_rgb(18, 19, 22),
+            card_border: Color32::from_rgb(36, 37, 41),
+            input_bg: Color32::from_rgb(31, 32, 35),
             text: Color32::from_rgb(244, 244, 244),
             muted: Color32::from_rgb(173, 174, 180),
             accent: Color32::from_rgb(243, 109, 109),
@@ -68,8 +68,8 @@ pub fn palette(theme: AppTheme) -> Palette {
             sidebar: Color32::from_rgb(235, 235, 237),
             card: Color32::from_rgb(255, 255, 255),
             card_hover: Color32::from_rgb(247, 247, 248),
-            card_border: Color32::from_rgb(224, 224, 228),
-            input_bg: Color32::WHITE,
+            card_border: Color32::from_rgb(233, 233, 236),
+            input_bg: Color32::from_rgb(234, 234, 238),
             text: Color32::from_rgb(26, 26, 28),
             muted: Color32::from_rgb(100, 100, 108),
             accent: Color32::from_rgb(0, 103, 192),
@@ -92,7 +92,7 @@ pub fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
     visuals.faint_bg_color = p.card;
     visuals.extreme_bg_color = p.input_bg;
     visuals.window_rounding = Rounding::same(10.0);
-    visuals.window_stroke = Stroke::new(1.0_f32, p.card_border);
+    visuals.window_stroke = Stroke::NONE;
     visuals.window_shadow = egui::epaint::Shadow {
         offset: egui::vec2(0.0, 5.0),
         blur: 16.0,
@@ -103,8 +103,8 @@ pub fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
     visuals.hyperlink_color = p.accent;
     visuals.slider_trailing_fill = true;
 
-    let r = Rounding::same(6.0);
-    let inactive_fill = if light { p.card } else { p.card_hover };
+    let r = Rounding::same(8.0);
+    let inactive_fill = mix(p.card, p.text, if light { 0.07 } else { 0.10 });
 
     visuals.widgets.noninteractive.bg_fill = p.card;
     visuals.widgets.noninteractive.weak_bg_fill = p.card;
@@ -113,30 +113,32 @@ pub fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
     visuals.widgets.noninteractive.rounding = r;
 
     visuals.widgets.inactive.bg_fill = inactive_fill;
-    visuals.widgets.inactive.weak_bg_fill = inactive_fill;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.card_border);
+    visuals.widgets.inactive.weak_bg_fill = p.card_hover;
+    visuals.widgets.inactive.bg_stroke = Stroke::NONE;
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
     visuals.widgets.inactive.rounding = r;
 
-    visuals.widgets.hovered.bg_fill = mix(inactive_fill, p.accent, 0.10);
-    visuals.widgets.hovered.weak_bg_fill = mix(inactive_fill, p.accent, 0.10);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, with_alpha(p.accent, 150));
+    visuals.widgets.hovered.bg_fill = mix(inactive_fill, p.text, 0.07);
+    visuals.widgets.hovered.weak_bg_fill = mix(p.card, p.text, 0.10);
+    visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+    visuals.widgets.hovered.expansion = 0.0;
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text);
     visuals.widgets.hovered.rounding = r;
 
-    visuals.widgets.active.bg_fill = p.accent_btn;
-    visuals.widgets.active.weak_bg_fill = p.accent_btn;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    visuals.widgets.active.bg_fill = mix(inactive_fill, p.text, 0.15);
+    visuals.widgets.active.weak_bg_fill = mix(p.card, p.text, 0.15);
+    visuals.widgets.active.bg_stroke = Stroke::NONE;
+    visuals.widgets.active.expansion = 0.0;
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.text);
     visuals.widgets.active.rounding = r;
 
     visuals.widgets.open.bg_fill = p.card_hover;
     visuals.widgets.open.weak_bg_fill = p.card_hover;
-    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.card_border);
+    visuals.widgets.open.bg_stroke = Stroke::NONE;
     visuals.widgets.open.rounding = r;
 
-    visuals.selection.bg_fill = mix(p.card, p.accent, if light { 0.18 } else { 0.22 });
-    visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
+    visuals.selection.bg_fill = mix(p.card_hover, p.accent, 0.12);
+    visuals.selection.stroke = Stroke::new(0.0_f32, p.text);
 
     let mut style = (*ctx.style()).clone();
     style.visuals = visuals;
@@ -165,7 +167,6 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 pub fn card_frame(p: Palette) -> Frame {
     Frame::none()
         .fill(p.card)
-        .stroke(Stroke::new(1.0_f32, p.card_border))
         .rounding(10.0)
         .inner_margin(Margin::same(16.0))
 }
@@ -214,27 +215,24 @@ pub fn gradient_shape(rect: Rect, radius: f32, left: Color32, right: Color32) ->
 pub fn gradient_button(ui: &mut egui::Ui, p: Palette, text: &str, size: Vec2) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
-    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
+    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered() || response.has_focus(), 0.12);
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 6.0, mix(p.accent_btn, Color32::BLACK, 0.14 * hover));
-    if response.has_focus() {
-        painter.rect_stroke(rect.shrink(2.0), 5.0, Stroke::new(1.0_f32, Color32::WHITE));
-    }
+    painter.rect_filled(rect, 8.0, mix(p.accent_btn, Color32::BLACK, 0.20 * hover));
     painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, FontId::proportional(13.5), Color32::WHITE);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Quiet outlined pill used for secondary actions.
+/// Secondary action with a neutral fill.
 pub fn ghost_button(ui: &mut egui::Ui, p: Palette, text: &str, size: Vec2, enabled: bool) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
     let hovered = resp.hovered() && enabled;
-    let fill = if hovered { mix(p.card_hover, p.accent, 0.10) } else { p.card };
-    let stroke = if hovered || resp.has_focus() { with_alpha(p.accent, 200) } else { p.card_border };
-    ui.painter().rect_filled(rect, 6.0, fill);
-    ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.0_f32, stroke));
-    let col = if !enabled { with_alpha(p.muted, 120) } else if hovered { p.text } else { p.muted };
+    let active = hovered || resp.has_focus();
+    let t = ui.ctx().animate_bool_with_time(resp.id, active, 0.12);
+    let fill = if enabled { mix(p.card, p.text, 0.07 + 0.08 * t) } else { p.card };
+    ui.painter().rect_filled(rect, 8.0, fill);
+    let col = if enabled { p.text } else { with_alpha(p.muted, 120) };
     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, FontId::proportional(13.0), col);
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -453,7 +451,6 @@ pub fn on_accent(_p: Palette) -> Color32 {
 pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, p: Palette, value: &mut T, items: &[(T, String)]) {
     Frame::none()
         .fill(p.input_bg)
-        .stroke(Stroke::new(1.0_f32, p.card_border))
         .rounding(8.0)
         .inner_margin(Margin::same(3.0))
         .show(ui, |ui| {

@@ -81,7 +81,7 @@ fn task_row(
     let mut checked = view.selected.contains(&task.id);
     let focused = view.detail.as_ref() == Some(&task.id);
     let fill = if focused {
-        mix(p.card_hover, p.accent, 0.09)
+        mix(p.card_hover, p.accent, 0.12)
     } else if checked {
         p.nav_active
     } else {
@@ -89,14 +89,6 @@ fn task_row(
     };
     egui::Frame::none()
         .fill(fill)
-        .stroke(Stroke::new(
-            0.5_f32,
-            if focused {
-                mix(p.card_border, p.accent, 0.45)
-            } else {
-                p.card_border
-            },
-        ))
         .inner_margin(egui::Margin::symmetric(8.0, 0.0))
         .rounding(8.0)
         .show(ui, |ui| {
@@ -483,9 +475,7 @@ pub(super) fn render_details(
                 let action_button = if action == "open" {
                     ui.add(
                         egui::Button::new(RichText::new(label).strong().color(p.text))
-                            .min_size(size)
-                            .fill(p.nav_active)
-                            .stroke(Stroke::new(1.0_f32, p.card_border)),
+                            .min_size(size),
                     )
                 } else {
                     gradient_button(ui, p, &label, size)

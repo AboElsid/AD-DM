@@ -30,7 +30,6 @@ pub(super) fn render_extension_wizard(
         .frame(
             egui::Frame::window(&ctx.style())
                 .fill(p.card)
-                .stroke(egui::Stroke::new(1.0_f32, p.card_border))
                 .rounding(10.0)
                 .inner_margin(Margin::same(20.0)),
         )
@@ -39,7 +38,6 @@ pub(super) fn render_extension_wizard(
             if ext_connected {
                 egui::Frame::none()
                     .fill(with_alpha(p.success, 24))
-                    .stroke(egui::Stroke::new(1.0_f32, with_alpha(p.success, 120)))
                     .rounding(10.0)
                     .inner_margin(Margin::symmetric(14.0, 12.0))
                     .show(ui, |ui| {
@@ -101,7 +99,6 @@ pub(super) fn render_extension_wizard(
             ui.add_space(12.0);
             egui::Frame::none()
                 .fill(p.input_bg)
-                .stroke(egui::Stroke::new(1.0_f32, p.card_border))
                 .rounding(10.0)
                 .inner_margin(Margin::symmetric(14.0, 12.0))
                 .show(ui, |ui| {

@@ -285,7 +285,6 @@ fn history_row(
     egui::Frame::none()
         .fill(p.card)
         .rounding(8.0)
-        .stroke(egui::Stroke::new(1.0_f32, p.card_border))
         .inner_margin(egui::Margin::symmetric(11.0, 7.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());

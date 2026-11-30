@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use eframe::egui::{self, Margin, RichText, Stroke, Vec2};
+use eframe::egui::{self, Margin, RichText, Vec2};
 
 use crate::config::format_bytes;
 use crate::manager::DownloadManager;
@@ -194,8 +194,6 @@ pub fn render_downloads_view(
     };
     for panel in [queue, inspector] {
         ui.painter().rect_filled(panel, 10.0, p.card);
-        ui.painter()
-            .rect_stroke(panel.shrink(0.5), 10.0, Stroke::new(1.0_f32, p.card_border));
     }
     let queue_inner = queue.shrink(14.0);
     let mut list_ui = ui.new_child(
@@ -225,7 +223,11 @@ pub fn render_downloads_view(
             } else {
                 format!("{name}  {count}")
             };
-            let label = RichText::new(label).color(if selected { p.text } else { p.muted });
+            let label = if selected {
+                RichText::new(label).strong().color(p.text)
+            } else {
+                RichText::new(label).color(p.muted)
+            };
             if ui.selectable_label(selected, label).clicked() && !selected {
                 view.filter = filter;
                 view.selected.clear();
@@ -379,7 +381,6 @@ fn workspace_panes(rect: egui::Rect, rtl: bool) -> (egui::Rect, egui::Rect) {
 fn render_empty(ui: &mut egui::Ui, p: Palette, lang: AppLanguage, empty_queue: bool) {
     egui::Frame::none()
         .fill(p.card)
-        .stroke(Stroke::new(1.0_f32, p.card_border))
         .rounding(8.0)
         .inner_margin(Margin::symmetric(16.0, 26.0))
         .show(ui, |ui| {

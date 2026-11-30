@@ -196,7 +196,6 @@ fn render_settings_lane(
                             }
                             egui::Frame::none()
                                 .fill(p.input_bg)
-                                .stroke(Stroke::new(1.0_f32, p.card_border))
                                 .rounding(6.0)
                                 .inner_margin(Margin::symmetric(10.0, 6.0))
                                 .show(ui, |ui| {
@@ -973,7 +972,6 @@ fn group(ui: &mut egui::Ui, p: Palette, icon: Icon, title: &str, body: impl FnOn
     });
     egui::Frame::none()
         .fill(p.card)
-        .stroke(Stroke::new(1.0_f32, p.card_border))
         .rounding(10.0)
         .inner_margin(Margin::symmetric(18.0, 12.0))
         .show(ui, |ui| {
@@ -1066,12 +1064,8 @@ fn toggle(ui: &mut egui::Ui, p: Palette, on: &mut bool) -> bool {
     }
     let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
     let painter = ui.painter();
-    painter.rect_filled(rect, 11.0, mix(p.input_bg, p.accent_btn, t));
-    painter.rect_stroke(
-        rect,
-        11.0,
-        Stroke::new(1.0_f32, mix(p.muted, p.accent_btn, t)),
-    );
+    let off = mix(p.card, p.text, if resp.hovered() || resp.has_focus() { 0.27 } else { 0.19 });
+    painter.rect_filled(rect, 11.0, mix(off, p.accent_btn, t));
     let x = rect.left() + 11.0 + (rect.width() - 22.0) * t;
     painter.circle_filled(
         egui::pos2(x, rect.center().y),
@@ -1089,7 +1083,9 @@ fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selec
         egui::WidgetType::SelectableLabel, true, selected, label));
     let painter = ui.painter();
 
-    painter.rect_filled(rect, 8.0, tp.bg);
+    let hovered = resp.hovered() || resp.has_focus();
+    let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), hovered, 0.12);
+    painter.rect_filled(rect, 8.0, mix(tp.bg, tp.text, 0.07 * hover));
 
     let nav = egui::Rect::from_min_size(rect.min + egui::vec2(1.0, 1.0), egui::vec2(rect.width() - 2.0, 18.0));
     painter.rect_filled(nav, 6.0, tp.sidebar);
@@ -1101,7 +1097,6 @@ fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selec
     painter.rect_filled(egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 25.0), egui::vec2(38.0, 6.0)), 2.0, tp.accent_btn);
     let inspector = egui::Rect::from_min_max(rect.min + egui::vec2(97.0, 37.0), rect.max - egui::vec2(8.0, 8.0));
     painter.rect_filled(inspector, 4.0, tp.card);
-    painter.rect_stroke(inspector, 4.0, Stroke::new(1.0_f32, tp.card_border));
     painter.rect_filled(egui::Rect::from_min_size(inspector.min + egui::vec2(6.0, 9.0), egui::vec2(22.0, 3.0)), 1.5, tp.muted);
     painter.rect_filled(egui::Rect::from_min_size(inspector.min + egui::vec2(6.0, 22.0), egui::vec2(27.0, 3.0)), 1.5, tp.success);
 
@@ -1112,7 +1107,6 @@ fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selec
             egui::pos2(rect.left() + 91.0, top + 21.0),
         );
         painter.rect_filled(card, 5.0, tp.card);
-        painter.rect_stroke(card, 5.0, Stroke::new(1.0_f32, tp.card_border));
         painter.rect_filled(
             egui::Rect::from_min_size(
                 egui::pos2(card.left() + 6.0, card.top() + 7.0),
@@ -1135,11 +1129,6 @@ fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selec
     }
 
     let t_sel = ui.ctx().animate_bool_with_time(resp.id, selected, 0.15);
-    let t_hov = ui
-        .ctx()
-        .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
-    let border = mix(mix(p.card_border, p.accent, 0.5 * t_hov), p.accent, t_sel);
-    painter.rect_stroke(rect, 8.0, Stroke::new(1.0 + t_sel, border));
     if t_sel > 0.02 {
         let c = egui::pos2(rect.right() - 12.0, rect.top() + 12.0);
         painter.circle_filled(c, 8.0 * t_sel, p.accent_btn);

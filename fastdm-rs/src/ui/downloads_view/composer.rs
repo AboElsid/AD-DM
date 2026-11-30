@@ -1,4 +1,4 @@
-use eframe::egui::{self, Margin, RichText, Stroke, Vec2};
+use eframe::egui::{self, Margin, RichText, Vec2};
 
 use crate::models::{collect_batch_links, AppLanguage, DownloadRequest, MAX_BATCH_LINKS};
 use crate::ui::arabic::{localize_quality, tr};
@@ -94,7 +94,6 @@ impl ComposerState {
         .frame(
             egui::Frame::window(&ctx.style())
                 .fill(p.card)
-                .stroke(Stroke::new(1.0_f32, p.card_border))
                 .rounding(10.0)
                 .inner_margin(Margin::same(20.0)),
         )

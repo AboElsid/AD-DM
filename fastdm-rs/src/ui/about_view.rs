@@ -1,4 +1,4 @@
-use eframe::egui::{self, Margin, RichText, Shape, Stroke};
+use eframe::egui::{self, Margin, RichText, Shape};
 
 use crate::models::AppLanguage;
 use crate::ui::arabic::tr;
@@ -30,7 +30,6 @@ pub fn render_about_view(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
         bg_idx,
         gradient_shape(rect, 10.0, p.card, p.card),
     );
-    ui.painter().rect_stroke(rect, 10.0, Stroke::new(1.0_f32, p.card_border));
 
     ui.add_space(16.0);
 
