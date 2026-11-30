@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use reqwest::Response;
 use serde::Deserialize;
 
@@ -88,15 +88,30 @@ impl DownloadHandoff {
     }
 
     fn matches_response(&self, response: &Response) -> bool {
-        let headers = response.headers();
-        let get = |name| headers.get(name).and_then(|value| value.to_str().ok());
         response.status() == StatusCode::OK
-            && get(header::CONTENT_TYPE)
-                .and_then(|value| value.split(';').next())
-                .is_some_and(|mime| self.mime.eq_ignore_ascii_case(mime.trim()))
-            && self
-                .size
-                .is_none_or(|size| response.content_length() == Some(size))
+            && self.matches_headers(response.headers(), response.content_length())
+    }
+
+    fn matches_headers(&self, headers: &HeaderMap, length: Option<u64>) -> bool {
+        let get = |name| headers.get(name).and_then(|value| value.to_str().ok());
+        let Some(mime) = get(header::CONTENT_TYPE)
+            .and_then(|value| value.split(';').next())
+            .map(str::trim)
+        else {
+            return false;
+        };
+        let disposition = get(header::CONTENT_DISPOSITION);
+        let rotating_name =
+            installer_mime(&self.mime)
+                && installer_mime(mime)
+                && self.disposition.as_deref().zip(disposition).is_some_and(
+                    |(observed, received)| {
+                        same_installer_attachment(&self.filename, observed, received)
+                    },
+                );
+
+        (self.mime.eq_ignore_ascii_case(mime) || rotating_name)
+            && self.size.is_none_or(|size| length == Some(size))
             && self
                 .etag
                 .as_deref()
@@ -104,6 +119,116 @@ impl DownloadHandoff {
             && self
                 .disposition
                 .as_deref()
-                .is_none_or(|value| get(header::CONTENT_DISPOSITION) == Some(value))
+                .is_none_or(|expected| disposition == Some(expected) || rotating_name)
+    }
+}
+
+fn installer_mime(mime: &str) -> bool {
+    [
+        "application/octet-stream",
+        "application/x-msdownload",
+        "application/vnd.microsoft.portable-executable",
+    ]
+    .iter()
+    .any(|known| mime.eq_ignore_ascii_case(known))
+}
+
+fn attachment_filename(disposition: &str) -> Option<String> {
+    let mut parts = disposition.split(';');
+    if !parts.next()?.trim().eq_ignore_ascii_case("attachment") {
+        return None;
+    }
+    let mut filename = None;
+    for (key, value) in parts.filter_map(|part| part.split_once('=')) {
+        let key = key.trim();
+        let value = value.trim();
+        if key.eq_ignore_ascii_case("filename*") {
+            if let Some((charset, rest)) = value.split_once('\'') {
+                if charset.eq_ignore_ascii_case("UTF-8") {
+                    if let Some((_, encoded)) = rest.split_once('\'') {
+                        if let Ok(name) =
+                            percent_encoding::percent_decode_str(encoded).decode_utf8()
+                        {
+                            return Some(name.into_owned());
+                        }
+                    }
+                }
+            }
+        } else if key.eq_ignore_ascii_case("filename") {
+            filename = Some(value.trim_matches('"').to_owned());
+        }
+    }
+    filename
+}
+
+fn same_installer_attachment(filename: &str, observed: &str, received: &str) -> bool {
+    // Some CDNs attach a new reference to the same installer filename on every GET.
+    fn installer_name(filename: &str) -> Option<&str> {
+        if !valid_component(filename) {
+            return None;
+        }
+        let (stem, extension) = filename.rsplit_once('.')?;
+        let (base, suffix) = stem.rsplit_once('_')?;
+        let rotating_suffix = (6..=16).contains(&suffix.len())
+            && suffix.contains('-')
+            && suffix.bytes().any(|byte| byte.is_ascii_alphabetic())
+            && suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+        (extension.eq_ignore_ascii_case("exe") && !base.is_empty() && rotating_suffix)
+            .then_some(base)
+    }
+
+    let Some(base) = installer_name(filename) else {
+        return false;
+    };
+    [observed, received].iter().all(|disposition| {
+        attachment_filename(disposition)
+            .as_deref()
+            .and_then(installer_name)
+            .is_some_and(|name| base.eq_ignore_ascii_case(name))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_chunked_installer_with_a_rotating_attachment_name() {
+        let handoff = DownloadHandoff {
+            url: "https://cdn.example.test/download/78.814".into(),
+            filename: "inert-tool_KQu-4y5.exe".into(),
+            referer: String::new(),
+            mime: "application/x-msdownload".into(),
+            size: None,
+            etag: None,
+            disposition: Some("attachment; filename*=UTF-8''inert-tool_KQu-4y5.exe".into()),
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            "application/octet-stream".parse().unwrap(),
+        );
+        headers.insert(
+            header::CONTENT_DISPOSITION,
+            "attachment; filename*=UTF-8''inert-tool_YZVc9-9.exe"
+                .parse()
+                .unwrap(),
+        );
+        assert!(handoff.matches_headers(&headers, None));
+        headers.insert(header::CONTENT_TYPE, "text/html".parse().unwrap());
+        assert!(!handoff.matches_headers(&headers, None));
+        headers.insert(
+            header::CONTENT_TYPE,
+            "application/octet-stream".parse().unwrap(),
+        );
+        headers.insert(
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=other-tool_YZVc9-9.exe"
+                .parse()
+                .unwrap(),
+        );
+        assert!(!handoff.matches_headers(&headers, None));
     }
 }
