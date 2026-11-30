@@ -16,6 +16,7 @@ pub async fn run_media(
     task: DownloadTask,
     cancel: Arc<AtomicBool>,
     pause: Arc<AtomicBool>,
+    rate: Option<u64>,
 ) {
     let task_id = task.id.clone();
     manager.update_task(&task_id, |t| {
@@ -36,7 +37,11 @@ pub async fn run_media(
     };
 
     let settings = manager.get_settings();
-    let frags = settings.concurrent_fragments.clamp(2, 16).to_string();
+    let frags = if rate.is_some() {
+        1
+    } else {
+        settings.concurrent_fragments.clamp(2, 16)
+    }.to_string();
     let bitrate = settings.audio_bitrate;
 
     cmd.args([
@@ -62,6 +67,10 @@ pub async fn run_media(
         "-o",
         &outtmpl,
     ]);
+
+    if let Some(rate) = rate {
+        cmd.args(["--limit-rate", &rate.to_string()]);
+    }
 
     if let Some(ff_dir) = ffmpeg_location() {
         cmd.args(["--ffmpeg-location", &ff_dir]);

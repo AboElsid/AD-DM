@@ -18,6 +18,7 @@ pub async fn run_direct(
     task: DownloadTask,
     cancel: Arc<AtomicBool>,
     pause: Arc<AtomicBool>,
+    rate: Option<u64>,
 ) {
     let task_id = task.id.clone();
     let client = reqwest::Client::builder()
@@ -171,7 +172,18 @@ pub async fn run_direct(
         let start = Instant::now();
         let mut stream_broken = false;
 
-        while let Some(chunk) = stream.next().await {
+        loop {
+            let chunk = stream.next().await;
+            if let (Some(Ok(bytes)), Some(rate)) = (&chunk, rate) {
+                let deadline = tokio::time::Instant::now() + transfer_time(bytes.len(), rate);
+                while !cancel.load(Ordering::Relaxed) && !pause.load(Ordering::Relaxed) {
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    tokio::time::sleep(remaining.min(Duration::from_millis(100))).await;
+                }
+            }
             if cancel.load(Ordering::Relaxed) {
                 drop(file);
                 let _ = tokio::fs::remove_file(&part_path).await;
@@ -190,6 +202,7 @@ pub async fn run_direct(
                 return;
             }
 
+            let Some(chunk) = chunk else { break };
             match chunk {
                 Ok(bytes) => {
                     if let Err(e) = file.write_all(&bytes).await {
@@ -273,6 +286,22 @@ pub async fn run_direct(
             t.status = format!("Completed  •  {}", format_bytes(downloaded));
         });
         return;
+    }
+}
+
+fn transfer_time(bytes: usize, bytes_per_second: u64) -> Duration {
+    Duration::from_secs_f64(bytes as f64 / bytes_per_second as f64)
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+
+    #[test]
+    fn throttle_delay_scales_with_bytes_and_rate() {
+        assert_eq!(transfer_time(512, 1024), Duration::from_millis(500));
+        assert_eq!(transfer_time(512, 2048), Duration::from_millis(250));
+        assert_eq!(transfer_time(0, 1024), Duration::ZERO);
     }
 }
 

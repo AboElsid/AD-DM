@@ -181,6 +181,11 @@ impl DownloadManager {
         }
     }
 
+    pub fn set_task_speed_limit(&self, id: &str, limit_kib: u32) {
+        self.update_task(id, |task| task.speed_limit_kib = limit_kib);
+        self.persist_tasks();
+    }
+
     pub fn cancel_task(&self, id: &str) {
         let _dispatch = self.dispatch_lock.lock().unwrap();
         if let Some(flag) = self.cancels.lock().unwrap().get(id) {
@@ -289,13 +294,15 @@ impl DownloadManager {
             referer: req.referer,
             file_path: String::new(),
             legacy_partial: false,
+            speed_limit_kib: 0,
         }
     }
 
     pub fn dispatch(self: &Arc<Self>) {
         let _dispatch = self.dispatch_lock.lock().unwrap();
         let active = self.cancels.lock().unwrap();
-        let max_concurrent = self.settings.lock().unwrap().max_concurrent.clamp(1, 8);
+        let settings = self.get_settings();
+        let max_concurrent = settings.max_concurrent.clamp(1, 8);
         let slots = max_concurrent.saturating_sub(active.len());
         let ready: Vec<_> = self.tasks.lock().unwrap().iter_mut()
             .filter(|task| task.state == "queued" && !active.contains_key(&task.id))
@@ -311,11 +318,12 @@ impl DownloadManager {
             self.persist_tasks();
         }
         for task in ready {
-            self.spawn_worker(task);
+            let rate = settings.task_rate_limit(task.speed_limit_kib);
+            self.spawn_worker(task, rate);
         }
     }
 
-    fn spawn_worker(self: &Arc<Self>, task: DownloadTask) {
+    fn spawn_worker(self: &Arc<Self>, task: DownloadTask, rate: Option<u64>) {
         let cancel = Arc::new(AtomicBool::new(false));
         let pause = Arc::new(AtomicBool::new(false));
         self.cancels.lock().unwrap().insert(task.id.clone(), cancel.clone());
@@ -328,9 +336,9 @@ impl DownloadManager {
             let worker_manager = Arc::clone(&mgr);
             let worker = tokio::spawn(async move {
                 if use_direct {
-                    run_direct(worker_manager, task, cancel, pause).await;
+                    run_direct(worker_manager, task, cancel, pause, rate).await;
                 } else {
-                    run_media(worker_manager, task, cancel, pause).await;
+                    run_media(worker_manager, task, cancel, pause, rate).await;
                 }
             });
             if worker.await.is_err() {

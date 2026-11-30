@@ -35,6 +35,10 @@ pub struct AppSettings {
     pub concurrent_fragments: u32,
     #[serde(default = "default_max_concurrent")]
     pub max_concurrent: usize,
+    #[serde(default)]
+    pub speed_limit_kib: u32,
+    #[serde(default = "speed_limit_enabled_default")]
+    pub speed_limit_enabled: bool,
     pub audio_bitrate: String,
     pub clipboard_monitor: bool,
     #[serde(default)]
@@ -54,6 +58,8 @@ impl Default for AppSettings {
             default_quality: "Best Available".to_string(),
             concurrent_fragments: 8,
             max_concurrent: default_max_concurrent(),
+            speed_limit_kib: 0,
+            speed_limit_enabled: speed_limit_enabled_default(),
             audio_bitrate: "192K".to_string(),
             clipboard_monitor: false,
             ext_banner_dismissed: false,
@@ -63,6 +69,27 @@ impl Default for AppSettings {
 
 fn default_max_concurrent() -> usize {
     3
+}
+
+fn speed_limit_enabled_default() -> bool {
+    true
+}
+
+pub const MAX_SPEED_LIMIT_KIB: u32 = 1024 * 1024;
+
+impl AppSettings {
+    pub fn task_rate_limit(&self, task_limit_kib: u32) -> Option<u64> {
+        let task = (task_limit_kib > 0).then(|| u64::from(task_limit_kib) * 1024);
+        // Reserve a share for each slot so media processes and direct workers
+        // can run together without each taking the entire configured budget.
+        let global = (self.speed_limit_enabled && self.speed_limit_kib > 0).then(|| {
+            u64::from(self.speed_limit_kib) * 1024 / self.max_concurrent.clamp(1, 8) as u64
+        });
+        match (global, task) {
+            (Some(global), Some(task)) => Some(global.min(task)),
+            _ => global.or(task),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +124,8 @@ pub struct DownloadTask {
     pub file_path: String,
     #[serde(default = "legacy_partial_default")]
     pub legacy_partial: bool,
+    #[serde(default)]
+    pub speed_limit_kib: u32,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

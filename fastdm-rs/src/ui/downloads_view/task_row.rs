@@ -354,6 +354,23 @@ pub(super) fn render_details(
             }
             ui.add_space(8.0);
 
+            if task.state != "done" {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr(lang, "Task speed limit (KB/s)", "حد سرعة التحميل (كيلوبايت/ث)"));
+                    let mut limit = task.speed_limit_kib;
+                    if ui.add(egui::DragValue::new(&mut limit)
+                        .range(0..=crate::models::MAX_SPEED_LIMIT_KIB)).changed()
+                    {
+                        manager.set_task_speed_limit(&task.id, limit);
+                    }
+                });
+                ui.label(RichText::new(tr(
+                    lang,
+                    "Enter 0 to use the global limit. Changes apply on start or resume.",
+                    "أدخل 0 لاستخدام الحد العام. تُطبّق التغييرات عند البدء أو الاستئناف.",
+                )).size(12.0).color(p.muted));
+                ui.add_space(8.0);
+            }
             ui.horizontal_wrapped(|ui| {
                 let sz = Vec2::new(122.0, 32.0);
                 if ghost_button(ui, p, &tr(lang, "Copy link", "نسخ الرابط"), sz, true).clicked() {

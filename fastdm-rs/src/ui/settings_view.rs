@@ -5,7 +5,7 @@ use crate::extension_detect::{
     ExtensionReport,
 };
 use crate::manager::DownloadManager;
-use crate::models::{AppLanguage, AppSettings, AppTheme};
+use crate::models::{AppLanguage, AppSettings, AppTheme, MAX_SPEED_LIMIT_KIB};
 use crate::ui::arabic::{localize_quality, shape_arabic, tr};
 use crate::ui::theme::{
     apply_theme, ghost_button, mix, paint_icon, palette, segmented, status_dot, with_alpha, Icon, Palette,
@@ -182,6 +182,27 @@ pub fn render_settings_view(
                     {
                         changed = true;
                     }
+                },
+            );
+
+            row(
+                ui,
+                p,
+                &tr(lang, "Enable global speed limit", "تفعيل حد السرعة العام"),
+                &tr(lang, "Applies when downloads start or resume.", "يُطبّق عند بدء التحميلات أو استئنافها."),
+                false,
+                |ui| changed |= toggle(ui, p, &mut settings.speed_limit_enabled),
+            );
+
+            row(
+                ui,
+                p,
+                &tr(lang, "Global speed limit (KB/s)", "حد السرعة العام (كيلوبايت/ث)"),
+                &tr(lang, "Shared across download slots. Enter 0 for unlimited.", "يُقسّم على خانات التحميل. أدخل 0 لسرعة غير محدودة."),
+                false,
+                |ui| {
+                    changed |= ui.add(egui::DragValue::new(&mut settings.speed_limit_kib)
+                        .range(0..=MAX_SPEED_LIMIT_KIB)).changed();
                 },
             );
 
