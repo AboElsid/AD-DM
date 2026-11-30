@@ -7,6 +7,7 @@ use crate::extension_detect::{
 };
 use crate::manager::DownloadManager;
 use crate::models::{AppLanguage, AppSettings, AppTheme, MAX_SPEED_LIMIT_KIB};
+use crate::network_settings::{self, ProxyMode};
 use crate::ui::arabic::{localize_quality, shape_arabic, tr};
 use crate::ui::theme::{
     apply_theme, ghost_button, mix, paint_icon, palette, segmented, status_dot, with_alpha, Icon, Palette,
@@ -314,6 +315,8 @@ pub fn render_settings_view(
 
         changed |= schedule_settings(ui, p, lang, &mut settings.schedule);
         ui.add_space(18.0);
+        changed |= network_settings(ui, p, lang, settings);
+        ui.add_space(18.0);
 
         // ───────────── Browser & automation ─────────────
         group(ui, p, Icon::Globe, &tr(lang, "Browser & automation", "المتصفح والأتمتة"), |ui| {
@@ -494,6 +497,72 @@ fn time_control(ui: &mut egui::Ui, lang: AppLanguage, minute_of_day: &mut u16) {
         .changed();
     if hour_changed || minute_changed {
         *minute_of_day = hour * 60 + minute;
+    }
+}
+
+fn network_settings(ui: &mut egui::Ui, p: Palette, lang: AppLanguage, settings: &mut AppSettings) -> bool {
+    let mut changed = false;
+    group(ui, p, Icon::Globe, &tr(lang, "Network", "الشبكة"), |ui| {
+        let proxy = &mut settings.proxy;
+        row(
+            ui, p, &tr(lang, "Proxy", "الخادم الوكيل"),
+            &tr(lang, "Applies to new direct and media transfers.", "يُطبّق على التحميلات المباشرة وتحميلات الوسائط الجديدة."),
+            false, |ui| {
+                let before = proxy.mode;
+                egui::ComboBox::from_id_salt("network_proxy_mode")
+                    .width(140.0)
+                    .selected_text(proxy_mode_label(lang, proxy.mode))
+                    .show_ui(ui, |ui| {
+                        for mode in ProxyMode::ALL {
+                            ui.selectable_value(&mut proxy.mode, mode, proxy_mode_label(lang, mode));
+                        }
+                    });
+                changed |= before != proxy.mode;
+            },
+        );
+        if proxy.mode.manual() {
+            row(
+                ui, p, &tr(lang, "Proxy host and port", "عنوان الخادم الوكيل والمنفذ"),
+                &tr(lang, "Enter the host name or IP address and port.", "أدخل اسم المضيف أو عنوان IP ورقم المنفذ."),
+                false, |ui| {
+                    changed |= ui.add(egui::DragValue::new(&mut proxy.port).range(1..=u16::MAX)).changed();
+                    changed |= ui.add(egui::TextEdit::singleline(&mut proxy.host).desired_width(150.0)
+                        .char_limit(255)).changed();
+                },
+            );
+            row(ui, p, &tr(lang, "Proxy username", "اسم مستخدم الخادم الوكيل"),
+                &tr(lang, "Optional", "اختياري"), false, |ui| {
+                    changed |= ui.add(egui::TextEdit::singleline(&mut proxy.username)
+                        .desired_width(210.0).char_limit(255)).changed();
+                },
+            );
+            row(ui, p, &tr(lang, "Proxy password", "كلمة مرور الخادم الوكيل"),
+                &tr(lang, "Optional", "اختياري"), false, |ui| {
+                    changed |= ui.add(egui::TextEdit::singleline(&mut proxy.password)
+                        .password(true).desired_width(210.0).char_limit(255)).changed();
+                },
+            );
+        }
+        let valid = network_settings::user_agent(&settings.custom_user_agent).is_ok();
+        let hint = if valid {
+            tr(lang, "Leave blank to use the default User-Agent.", "اتركه فارغاً لاستخدام وكيل المستخدم الافتراضي.")
+        } else {
+            tr(lang, "Enter a valid single-line User-Agent.", "أدخل قيمة صالحة من سطر واحد لوكيل المستخدم.")
+        };
+        row(ui, p, &tr(lang, "Custom User-Agent", "وكيل مستخدم مخصص"), &hint, true, |ui| {
+            changed |= ui.add(egui::TextEdit::singleline(&mut settings.custom_user_agent)
+                .desired_width(210.0).char_limit(1024)).changed();
+        });
+    });
+    changed
+}
+
+fn proxy_mode_label(lang: AppLanguage, mode: ProxyMode) -> String {
+    match mode {
+        ProxyMode::None => tr(lang, "None", "بدون وكيل"),
+        ProxyMode::System => tr(lang, "System", "النظام"),
+        ProxyMode::Http => tr(lang, "HTTP", "HTTP"),
+        ProxyMode::Socks5 => tr(lang, "SOCKS5", "SOCKS5"),
     }
 }
 

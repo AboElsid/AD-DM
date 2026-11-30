@@ -61,6 +61,10 @@ pub struct AppSettings {
     #[serde(default)]
     pub schedule: crate::scheduler::QueueSchedule,
     #[serde(default)]
+    pub proxy: crate::network_settings::ProxySettings,
+    #[serde(default)]
+    pub custom_user_agent: String,
+    #[serde(default)]
     pub auto_categorize: bool,
     #[serde(default = "crate::categories::default_category_names")]
     pub category_names: [String; 6],
@@ -88,6 +92,8 @@ impl Default for AppSettings {
             download_notifications: false,
             after_completion: CompletionAction::None,
             schedule: crate::scheduler::QueueSchedule::default(),
+            proxy: Default::default(),
+            custom_user_agent: String::new(),
             auto_categorize: false,
             category_names: crate::categories::default_category_names(),
             audio_bitrate: "192K".to_string(),

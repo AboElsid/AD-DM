@@ -178,6 +178,12 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
         return raw.to_string();
     }
     let low = raw.to_lowercase();
+    if raw == crate::network_settings::INVALID_NETWORK_SETTINGS {
+        return tr(lang, raw, "إعدادات الخادم الوكيل أو وكيل المستخدم غير صالحة");
+    }
+    if raw == crate::network_settings::MEDIA_PROXY_FAILED {
+        return tr(lang, raw, "توقف تحميل الوسائط مع إعدادات الخادم الوكيل الحالية");
+    }
     if raw == crate::scheduler::SCHEDULE_WAIT {
         return tr(lang, crate::scheduler::SCHEDULE_WAIT, "في انتظار الموعد المجدول");
     }

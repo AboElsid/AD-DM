@@ -4,12 +4,13 @@ use std::sync::{
     Arc,
 };
 
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use crate::config::{ffmpeg_location, ytdlp_path, USER_AGENT};
+use crate::config::{ffmpeg_location, ytdlp_path};
 use crate::manager::DownloadManager;
 use crate::models::DownloadTask;
+use crate::network_settings::{self, ProxyRoute, INVALID_NETWORK_SETTINGS, MEDIA_PROXY_FAILED};
 
 pub async fn run_media(
     manager: Arc<DownloadManager>,
@@ -37,6 +38,27 @@ pub async fn run_media(
     };
 
     let settings = manager.get_settings();
+    let (Ok(proxy), Ok(user_agent)) = (
+        settings.proxy.route(), network_settings::user_agent(&settings.custom_user_agent),
+    ) else {
+        manager.update_task(&task_id, |task| {
+            task.state = "error".into();
+            task.status = INVALID_NETWORK_SETTINGS.into();
+        });
+        return;
+    };
+    let private_proxy = !settings.proxy.username.is_empty() && matches!(proxy, ProxyRoute::Manual(_));
+    let proxy_input = match proxy {
+        ProxyRoute::System => None,
+        ProxyRoute::Direct => {
+            cmd.args(["--proxy", ""]);
+            None
+        }
+        ProxyRoute::Manual(url) => {
+            cmd.args(["--config-locations", "-"]).stdin(Stdio::piped());
+            Some(network_settings::ytdlp_proxy_input(&url))
+        }
+    };
     let frags = if rate.is_some() {
         1
     } else {
@@ -63,7 +85,7 @@ pub async fn run_media(
         "--concurrent-fragments",
         &frags,
         "--user-agent",
-        USER_AGENT,
+        user_agent,
         "--paths",
         &format!("home:{}", task.save_dir),
         "-o",
@@ -125,6 +147,22 @@ pub async fn run_media(
     // yt-dlp can leave an FFmpeg child running when the queue reaches a stop time.
     #[cfg(windows)]
     let process_tree = super::windows_job::kill_tree_on_drop(&child).ok();
+
+    if let Some(proxy_input) = proxy_input {
+        let delivered = if let Some(mut stdin) = child.stdin.take() {
+            matches!(tokio::time::timeout(std::time::Duration::from_secs(10),
+                stdin.write_all(proxy_input.as_bytes())).await, Ok(Ok(())))
+        } else {
+            false
+        };
+        if !delivered {
+            manager.update_task(&task_id, |task| {
+                task.state = "error".into();
+                task.status = MEDIA_PROXY_FAILED.into();
+            });
+            return;
+        }
+    }
 
     let errors = child.stderr.take().map(|stderr| tokio::spawn(async move {
         let mut reader = BufReader::new(stderr).lines();
@@ -233,7 +271,9 @@ pub async fn run_media(
             };
             manager.update_task(&task_id, |t| {
                 t.state = "paused".into();
-                t.status = if error.is_empty() {
+                t.status = if private_proxy {
+                    MEDIA_PROXY_FAILED.into()
+                } else if error.is_empty() {
                     "Interrupted — click Resume to continue".into()
                 } else {
                     error

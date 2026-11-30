@@ -9,6 +9,7 @@ mod file_integrity;
 mod extension_detect;
 mod manager;
 mod models;
+mod network_settings;
 mod link_refresh;
 #[cfg(windows)]
 mod notifications;
