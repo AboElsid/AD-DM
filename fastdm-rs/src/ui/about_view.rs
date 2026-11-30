@@ -4,6 +4,17 @@ use crate::models::AppLanguage;
 use crate::ui::arabic::tr;
 use crate::ui::theme::{card_frame, gradient_shape, paint_logo, status_dot, Palette};
 
+pub(super) fn scroll_page<R>(
+    ui: &mut egui::Ui,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+    egui::ScrollArea::vertical()
+        .id_salt("about_page_scroll")
+        .auto_shrink([false, false])
+        .show(ui, body)
+}
+
 pub fn render_about_view(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
     let bg_idx = ui.painter().add(Shape::Noop);
     let hero = egui::Frame::none()
@@ -211,4 +222,63 @@ pub(super) fn render_updates(
         .inner;
     ui.add_space(14.0);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_wheel_reaches_about_footer_in_a_short_window() {
+        let ctx = egui::Context::default();
+        crate::ui::arabic::install_arabic_font(&ctx);
+        let p = crate::ui::theme::palette(crate::models::AppTheme::OledRed);
+        let pointer = egui::pos2(400.0, 200.0);
+        let frame = |events| {
+            let mut measured = None;
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(840.0, 480.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let out = scroll_page(ui, |ui| {
+                            ui.add_space(150.0); // Space occupied by the update card.
+                            render_about_view(ui, p, AppLanguage::Arabic);
+                            ui.min_rect().bottom()
+                        });
+                        measured = Some((
+                            out.state.offset.y,
+                            out.content_size.y,
+                            out.inner_rect,
+                            out.inner,
+                        ));
+                    });
+                },
+            );
+            measured.unwrap()
+        };
+        let initial = frame(vec![egui::Event::PointerMoved(pointer)]);
+        assert!(initial.1 > initial.2.height());
+        assert!(initial.3 > initial.2.bottom());
+
+        for _ in 0..6 {
+            frame(vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -400.0),
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        let scrolled = frame(vec![]);
+        assert!(scrolled.0 > 0.0, "Mouse wheel did not scroll the page");
+        assert!(
+            scrolled.3 <= scrolled.2.bottom() + 1.0,
+            "Footer is still clipped"
+        );
+    }
 }

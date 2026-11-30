@@ -35,6 +35,28 @@ function Get-ReleaseAsset([string] $Repository, [string] $Pattern) {
 $ytdlp = Get-ReleaseAsset 'yt-dlp/yt-dlp' 'yt-dlp.exe'
 $ffmpeg = Get-ReleaseAsset 'GyanD/codexffmpeg' 'ffmpeg-*-essentials_build.7z'
 $qjs = Get-ReleaseAsset 'quickjs-ng/quickjs' 'qjs-windows-x86_64.exe'
+$ffmpegPayload = $ffmpeg.Path
+$sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+if (-not $sevenZip) {
+    $candidate = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $sevenZip = $candidate }
+}
+if ($sevenZip) {
+    $work = Join-Path $OutputDirectory ("ffmpeg-pack-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $work | Out-Null
+    $archiveRoot = [System.IO.Path]::GetFileNameWithoutExtension($ffmpeg.Path)
+    $compact = Join-Path $work 'ffmpeg-runtime.7z'
+    tar.exe -xf $ffmpeg.Path -C $work "$archiveRoot/bin/ffmpeg.exe" "$archiveRoot/bin/ffprobe.exe" "$archiveRoot/LICENSE"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not extract the verified FFmpeg tools' }
+    Push-Location (Join-Path $work $archiveRoot)
+    try {
+        & $sevenZip a -t7z -mx=9 '-m0=LZMA2:d=128m' -ms=on -mmt=2 -bso0 -bsp0 $compact 'bin/ffmpeg.exe' 'bin/ffprobe.exe' 'LICENSE'
+        if ($LASTEXITCODE -ne 0) { throw 'Could not compress the embedded FFmpeg tools' }
+    } finally { Pop-Location }
+    if ((Get-Item -LiteralPath $compact).Length -lt (Get-Item -LiteralPath $ffmpeg.Path).Length) {
+        $ffmpegPayload = $compact
+    }
+}
 $notices = Join-Path $OutputDirectory 'embedded-tool-notices.txt'
 @"
 AD-DM bundles unchanged third-party tools. The tools are invoked as separate processes.
@@ -53,7 +75,7 @@ QuickJS-NG source and license: $($qjs.Source)
 
 $variables = @{
     ADDM_BUNDLED_YTDLP = $ytdlp.Path
-    ADDM_BUNDLED_FFMPEG = $ffmpeg.Path
+    ADDM_BUNDLED_FFMPEG = $ffmpegPayload
     ADDM_BUNDLED_QJS = $qjs.Path
     ADDM_BUNDLED_NOTICES = $notices
 }

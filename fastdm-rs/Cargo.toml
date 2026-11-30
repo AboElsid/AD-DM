@@ -1,6 +1,6 @@
 [package]
 name = "ad-dm"
-version = "4.0.1"
+version = "4.0.2"
 edition = "2021"
 
 [dependencies]
@@ -57,3 +57,11 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["util"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = "symbols"
+
+[profile.release.package.lzma-rust2]
+opt-level = 3

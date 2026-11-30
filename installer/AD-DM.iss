@@ -1,5 +1,5 @@
 #ifndef AppRelease
-  #define AppRelease "4.0.1"
+  #define AppRelease "4.0.2"
 #endif
 
 [Setup]
