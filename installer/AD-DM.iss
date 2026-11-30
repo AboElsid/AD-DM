@@ -1,3 +1,7 @@
+#ifndef AppRelease
+  #define AppRelease "4.0.0"
+#endif
+
 #ifndef StageDir
   #define StageDir "..\release_stage"
 #endif
@@ -5,17 +9,17 @@
 [Setup]
 AppId={{8D6B4F7A-9C3E-4E6D-B1A8-ADDM30000001}
 AppName=AD-DM
-AppVersion=3.0.0
-AppVerName=AD-DM 3.0.0
+AppVersion={#AppRelease}
+AppVerName=AD-DM {#AppRelease}
 AppPublisher=DR.AD (AD Studio) - AboElsid
 AppPublisherURL=https://github.com/AboElsid/AD-DM
 AppSupportURL=https://discord.gg/QJC8KWZ6F6
 AppUpdatesURL=https://github.com/AboElsid/AD-DM/releases
 AppContact=https://discord.gg/QJC8KWZ6F6
 AppCopyright=Copyright (C) 2026 DR.AD (AD Studio) - AboElsid
-VersionInfoVersion=3.0.0.0
+VersionInfoVersion={#AppRelease}.0
 VersionInfoProductName=AD-DM
-VersionInfoProductVersion=3.0.0.0
+VersionInfoProductVersion={#AppRelease}.0
 VersionInfoCompany=DR.AD (AD Studio) - AboElsid
 VersionInfoDescription=AD-DM Setup
 VersionInfoCopyright=Copyright (C) 2026 DR.AD (AD Studio) - AboElsid | discord.gg/QJC8KWZ6F6
@@ -25,7 +29,7 @@ AllowNoIcons=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..
-OutputBaseFilename=AD-DM-Setup-v3.0.0
+OutputBaseFilename=AD-DM-Setup-v{#AppRelease}
 SetupIconFile=..\fastdm-rs\assets\app.ico
 UninstallDisplayIcon={app}\AD-DM.exe
 Compression=lzma2/max

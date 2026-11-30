@@ -39,6 +39,8 @@ pub struct DownloadManager {
     settings: Mutex<AppSettings>,
     store: Mutex<QueueStore>,
     dispatch_lock: Mutex<()>,
+    #[cfg(windows)]
+    updating_app: AtomicBool,
     pending_url: Mutex<String>,
     show_window: AtomicBool,
     tasks: Mutex<Vec<DownloadTask>>,
@@ -70,6 +72,8 @@ impl DownloadManager {
         Ok(Self {
             store: Mutex::new(store),
             dispatch_lock: Mutex::new(()),
+            #[cfg(windows)]
+            updating_app: AtomicBool::new(false),
             settings: Mutex::new(loaded_settings),
             pending_url: Mutex::new(String::new()),
             show_window: AtomicBool::new(false),
@@ -646,8 +650,28 @@ impl DownloadManager {
         changed
     }
 
+    #[cfg(windows)]
+    pub fn start_app_update(&self, launch: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<bool> {
+        let _dispatch = self.dispatch_lock.lock().unwrap();
+        if !self.cancels.lock().unwrap().is_empty()
+            || self.tasks.lock().unwrap().iter().any(|task| {
+                matches!(task.integrity.status, HashStatus::Checking | HashStatus::CheckingCompletion)
+            })
+        {
+            return Ok(false);
+        }
+        self.persist_tasks();
+        launch()?;
+        self.updating_app.store(true, Ordering::Relaxed);
+        Ok(true)
+    }
+
     pub fn dispatch(self: &Arc<Self>) {
         let _dispatch = self.dispatch_lock.lock().unwrap();
+        #[cfg(windows)]
+        if self.updating_app.load(Ordering::Relaxed) {
+            return;
+        }
         self.captured_responses.lock().unwrap().retain(|_, (received, _)| {
             received.elapsed() < std::time::Duration::from_secs(15)
         });

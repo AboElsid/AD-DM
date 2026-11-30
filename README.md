@@ -20,6 +20,14 @@ Fast, native Windows download manager by **DR.AD (AD Studio) — AboElsid**, bui
 - **Third-Party Tools:** Media downloads rely on standard open-source `yt-dlp` and `FFmpeg` binaries.
 - **Local Storage Only:** Your download queue and settings are stored locally on your device.
 
+## Updating AD-DM
+
+In AD-DM, open **More → About & updates**. The app checks GitHub for a stable x64 release on startup. Choose **Download update**, then **Restart and update** after active transfers finish or are paused. The updater verifies the published SHA-256 and replaces the AD-DM executable. Settings, download history and partial downloads stay in your profile.
+
+For a first installation or updated browser extension and bundled tools, grab the Windows x64 ZIP from [Releases](https://github.com/AboElsid/AD-DM/releases). Extract it before running AD-DM.exe. Updates require keeping this executable name and a writable folder.
+
+To publish a new stable build, update the version in `fastdm-rs/Cargo.toml` and regenerate `Cargo.lock`, commit, and push a matching `vX.Y.Z` tag. The release workflow attaches `AD-DM.exe` for in-app updates and the complete Windows ZIP for new installations.
+
 ## Build from Source
 Anyone can verify and compile the exact binary from source:
 ```bash

@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "ad-dm"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "arboard",

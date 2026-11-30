@@ -1,6 +1,6 @@
 [package]
 name = "ad-dm"
-version = "3.0.0"
+version = "4.0.0"
 edition = "2021"
 
 [dependencies]
@@ -47,6 +47,7 @@ raw-window-handle = "0.6"
 windows-sys = { version = "0.59", features = [
     "Win32_Security",
     "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_JobObjects",
     "Win32_System_Power",

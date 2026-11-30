@@ -16,20 +16,27 @@ pub fn render_about_view(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.label(RichText::new("AD-DM").size(24.0).strong().color(p.text));
-                    ui.label(RichText::new("DR.AD  •  AD Studio").size(14.0).strong().color(p.accent));
                     ui.label(
-                        RichText::new(tr(lang, "Version 4.0  •  Open Source", "الإصدار 4.0  •  مفتوح المصدر"))
-                            .size(12.0)
-                            .color(p.muted),
+                        RichText::new("DR.AD  •  AD Studio")
+                            .size(14.0)
+                            .strong()
+                            .color(p.accent),
+                    );
+                    ui.label(
+                        RichText::new(tr(
+                            lang,
+                            concat!("Version ", env!("CARGO_PKG_VERSION")),
+                            concat!("الإصدار ", env!("CARGO_PKG_VERSION")),
+                        ))
+                        .size(12.0)
+                        .color(p.muted),
                     );
                 });
             });
         });
     let rect = hero.response.rect;
-    ui.painter().set(
-        bg_idx,
-        gradient_shape(rect, 10.0, p.card, p.card),
-    );
+    ui.painter()
+        .set(bg_idx, gradient_shape(rect, 10.0, p.card, p.card));
 
     ui.add_space(16.0);
 
@@ -81,4 +88,127 @@ pub fn render_about_view(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
                 .color(p.muted),
         );
     });
+}
+
+#[cfg(windows)]
+pub(super) fn render_updates(
+    ui: &mut egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    updater: &crate::app_update::Updater,
+    manager: &crate::manager::DownloadManager,
+) -> bool {
+    use crate::app_update::{Status, RELEASES};
+    use crate::ui::theme::gradient_button;
+
+    let result = card_frame(p)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let status = updater.status();
+            let (description, action) = match &status {
+                Status::Checking => (tr(lang, "Checking GitHub…", "جارٍ البحث عن تحديث…"), None),
+                Status::Current => (
+                    tr(
+                        lang,
+                        "You're using the latest version.",
+                        "أنت تستخدم أحدث إصدار.",
+                    ),
+                    Some(tr(lang, "Check for updates", "البحث عن تحديث")),
+                ),
+                Status::Available(offer) => (
+                    tr(
+                        lang,
+                        &format!("AD-DM {} is available.", offer.version),
+                        &format!("الإصدار {} متاح الآن.", offer.version),
+                    ),
+                    Some(tr(lang, "Download update", "تنزيل التحديث")),
+                ),
+                Status::Downloading { received, total } => (
+                    tr(
+                        lang,
+                        &format!("Downloading update · {}%", received * 100 / total),
+                        &format!("جارٍ تنزيل التحديث · {}%", received * 100 / total),
+                    ),
+                    None,
+                ),
+                Status::Ready(_) => (
+                    tr(
+                        lang,
+                        "The update is ready to install.",
+                        "التحديث جاهز للتثبيت.",
+                    ),
+                    Some(tr(lang, "Restart and update", "إعادة التشغيل والتحديث")),
+                ),
+                Status::Failed => (
+                    tr(
+                        lang,
+                        "Could not check or download the update.",
+                        "تعذّر البحث عن التحديث أو تنزيله.",
+                    ),
+                    Some(tr(lang, "Try again", "إعادة المحاولة")),
+                ),
+            };
+            super::reading_row(ui, lang, 28.0, false, |ui| {
+                ui.label(
+                    RichText::new(tr(lang, "App updates", "تحديثات البرنامج"))
+                        .size(17.0)
+                        .strong()
+                        .color(p.text),
+                );
+            });
+            super::reading_row(ui, lang, 26.0, false, |ui| {
+                ui.label(RichText::new(description).color(p.muted));
+            });
+            let notice_id = ui.make_persistent_id("app_update_notice");
+            let was_busy: Option<bool> = ui.data(|data| data.get_temp(notice_id));
+            let mut restart = false;
+            super::reading_row(ui, lang, 36.0, true, |ui| {
+                if let Some(label) = action {
+                    if gradient_button(ui, p, &label, egui::vec2(185.0, 36.0)).clicked() {
+                        match status {
+                            Status::Available(_) => updater.download(ui.ctx()),
+                            Status::Ready(_) => {
+                                let notice = match updater.install(manager) {
+                                    Ok(true) => {
+                                        restart = true;
+                                        None
+                                    }
+                                    Ok(false) => Some(true),
+                                    Err(error) => {
+                                        eprintln!("AD-DM update: {error:#}");
+                                        Some(false)
+                                    }
+                                };
+                                if let Some(notice) = notice {
+                                    ui.data_mut(|data| data.insert_temp(notice_id, notice));
+                                }
+                            }
+                            _ => updater.check(ui.ctx()),
+                        }
+                    }
+                }
+                ui.hyperlink_to(tr(lang, "GitHub releases", "الإصدارات على GitHub"), RELEASES);
+            });
+            if let (Status::Ready(_), Some(busy)) = (status, was_busy) {
+                super::reading_row(ui, lang, 26.0, false, |ui| {
+                    ui.label(if busy {
+                        tr(
+                            lang,
+                            "Wait for active downloads to finish or pause them, then try again.",
+                            "أوقف التحميلات الجارية مؤقتًا أو انتظر اكتمالها ثم أعد المحاولة.",
+                        )
+                    } else {
+                        tr(
+                            lang,
+                            "Could not start the installer. You can get the update from GitHub.",
+                            "تعذّر بدء التحديث. يمكنك تنزيل الإصدار من GitHub.",
+                        )
+                    });
+                });
+            }
+            restart
+        })
+        .inner;
+    ui.add_space(14.0);
+    result
 }

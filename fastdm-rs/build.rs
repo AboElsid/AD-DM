@@ -17,11 +17,13 @@ fn main() {
         .trim_start_matches(r"\\?\")
         .replace('\\', "/");
 
+    let version = concat!(env!("CARGO_PKG_VERSION"), ".0");
+    let version_parts = version.replace('.', ",");
     let rc_content = format!(
         r#"1 ICON "{ico_escaped}"
 1 VERSIONINFO
-FILEVERSION 3,0,0,0
-PRODUCTVERSION 3,0,0,0
+FILEVERSION {version_parts}
+PRODUCTVERSION {version_parts}
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -34,12 +36,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "DR.AD (AD Studio) - AboElsid\0"
             VALUE "FileDescription", "AD-DM - Native Windows Download Manager\0"
-            VALUE "FileVersion", "3.0.0.0\0"
+            VALUE "FileVersion", "{version}\0"
             VALUE "InternalName", "AD-DM\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 DR.AD (AD Studio) - AboElsid | discord.gg/QJC8KWZ6F6\0"
             VALUE "OriginalFilename", "AD-DM.exe\0"
             VALUE "ProductName", "AD-DM\0"
-            VALUE "ProductVersion", "3.0.0.0\0"
+            VALUE "ProductVersion", "{version}\0"
         END
     END
     BLOCK "VarFileInfo"

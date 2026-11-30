@@ -45,6 +45,8 @@ pub struct AdDmApp {
     rt_handle: tokio::runtime::Handle,
     settings: AppSettings,
     composer: ComposerState,
+    #[cfg(windows)]
+    app_updater: crate::app_update::Updater,
     active_tab: NavTab,
     last_clip: String,
     last_clip_check: Instant,
@@ -86,12 +88,16 @@ impl AdDmApp {
         #[cfg(windows)]
         let tray = tray::BackgroundTray::new(settings.language).ok();
         let composer = ComposerState::new(settings.default_quality.clone());
+        #[cfg(windows)]
+        let app_updater = crate::app_update::Updater::new(&cc.egui_ctx, rt_handle.clone());
         let ext_report = detect_extensions();
         Self {
             manager,
             rt_handle,
             settings,
             composer,
+            #[cfg(windows)]
+            app_updater,
             active_tab: NavTab::All,
             last_clip: String::new(),
             last_clip_check: Instant::now(),
@@ -231,6 +237,8 @@ impl eframe::App for AdDmApp {
 
         let side = ((ctx.available_rect().width() - 1440.0) / 2.0).max(0.0) + 18.0;
         let mut history_requeued = false;
+        #[cfg(windows)]
+        let mut apply_update = false;
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(p.bg).inner_margin(Margin {
                 left: side,
@@ -276,9 +284,21 @@ impl eframe::App for AdDmApp {
                     );
                 }
                 NavTab::About => {
+                    #[cfg(windows)]
+                    {
+                        apply_update = about_view::render_updates(ui, p, self.settings.language, &self.app_updater, &self.manager);
+                    }
                     render_about_view(ui, p, self.settings.language);
                 }
             });
+        #[cfg(windows)]
+        if apply_update {
+            if let Some(tray) = &mut self.tray {
+                tray.quit();
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         if history_requeued {
             self.active_tab = NavTab::All;
             self.queue_view.show_all();

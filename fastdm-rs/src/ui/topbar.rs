@@ -72,7 +72,7 @@ pub(super) fn render_titlebar(
                         actions.extension_setup = true;
                         ui.close_menu();
                     }
-                    if ui.button(tr(lang, "About AD-DM", "عن AD-DM")).clicked() {
+                    if ui.button(tr(lang, "About & updates", "عن البرنامج والتحديثات")).clicked() {
                         *active = NavTab::About;
                         ui.close_menu();
                     }

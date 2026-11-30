@@ -104,6 +104,10 @@ impl BackgroundTray {
         }));
     }
 
+    pub fn quit(&mut self) {
+        self.quitting = true;
+    }
+
     pub fn process(&mut self, ctx: &egui::Context, show: bool, start_minimized: bool) -> bool {
         let show = SHOW.swap(false, Ordering::AcqRel) || show;
         if QUIT.swap(false, Ordering::AcqRel) {

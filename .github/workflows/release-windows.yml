@@ -1,0 +1,44 @@
+name: Publish Windows release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify version and check for an existing release
+        id: release
+        shell: pwsh
+        run: |
+          $manifest = Get-Content fastdm-rs/Cargo.toml -Raw
+          $version = [regex]::Match($manifest, '(?m)^version = "(\d+\.\d+\.\d+)"\r?$').Groups[1].Value
+          if (-not $version -or "v$version" -ne $env:GITHUB_REF_NAME) { throw 'The tag must match Cargo.toml' }
+          gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY *> $null
+          $exists = $LASTEXITCODE -eq 0
+          "exists=$($exists.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          exit 0
+      - name: Test, build and package
+        if: steps.release.outputs.exists == 'false'
+        shell: pwsh
+        run: |
+          cargo test --manifest-path fastdm-rs/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+          cargo build --release --manifest-path fastdm-rs/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          ./scripts/package-windows.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'addm-release')
+      - name: Publish verified update assets
+        if: steps.release.outputs.exists == 'false'
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'addm-release'
+          $bundle = Join-Path $output "AD-DM-$($env:GITHUB_REF_NAME)-Windows-x64.zip"
+          gh release create $env:GITHUB_REF_NAME (Join-Path $output 'AD-DM.exe') $bundle --verify-tag --repo $env:GITHUB_REPOSITORY --title "AD-DM $env:GITHUB_REF_NAME" --generate-notes --latest
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release failed' }

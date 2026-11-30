@@ -23,6 +23,8 @@ mod startup;
 mod queue_store;
 mod ui;
 #[cfg(windows)]
+mod app_update;
+#[cfg(windows)]
 mod ytdlp_update;
 
 use std::sync::Arc;
@@ -174,6 +176,34 @@ fn urlencoding_decode(s: &str) -> String {
 }
 
 fn main() {
+    #[cfg(windows)]
+    {
+        let mut args = std::env::args_os().skip(1);
+        let mode = args.next();
+        let pid = args.next().and_then(|value| value.to_str()?.parse::<u32>().ok());
+        if mode.as_deref() == Some(std::ffi::OsStr::new("--apply-update")) {
+            if let (Some(pid), Some(destination), Some(digest)) =
+                (pid, args.next(), args.next().and_then(|value| value.into_string().ok()))
+            {
+                if let Err(error) = app_update::apply(pid, std::path::Path::new(&destination), &digest) {
+                    let message = format!("AD-DM could not complete the update.\n{error}");
+                    let message: Vec<_> = message.encode_utf16().chain(Some(0)).collect();
+                    let title: Vec<_> = "AD-DM".encode_utf16().chain(Some(0)).collect();
+                    unsafe {
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+                        MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_ICONERROR);
+                    }
+                }
+            }
+            return;
+        }
+        if mode.as_deref() == Some(std::ffi::OsStr::new("--updated-from")) {
+            if let (Some(pid), Some(stage)) = (pid, args.next()) {
+                app_update::cleanup(pid, stage.into());
+            }
+        }
+    }
+
     let rt = tokio::runtime::Runtime::new().expect("Tokio runtime failed");
     let rt_handle = rt.handle().clone();
 
