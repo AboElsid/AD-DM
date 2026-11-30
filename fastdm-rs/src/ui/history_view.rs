@@ -76,17 +76,26 @@ impl HistoryView {
             Ok(None) => {}
             Err(_) => self.notice = Some(Notice::LoadFailed),
         }
-        ui.label(
-            RichText::new(tr(lang, "Download history", "سجل التحميلات"))
-                .size(25.0)
-                .strong()
-                .color(p.text),
-        );
-        ui.add_space(10.0);
-        ui.horizontal_wrapped(|ui| {
+        super::reading_row(ui, lang, 34.0, false, |ui| {
+            ui.label(
+                RichText::new(tr(lang, "Download history", "سجل التحميلات"))
+                    .size(25.0)
+                    .strong()
+                    .color(p.text),
+            );
+        });
+        ui.add_space(2.0);
+        super::reading_row(ui, lang, 36.0, false, |ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .desired_width(260.0)
+                    .desired_width(280.0)
+                    .min_size(Vec2::new(0.0, 34.0))
+                    .vertical_align(egui::Align::Center)
+                    .horizontal_align(if lang == AppLanguage::Arabic {
+                        egui::Align::Max
+                    } else {
+                        egui::Align::Min
+                    })
                     .hint_text(tr(lang, "Search history", "البحث في السجل")),
             );
             if !self.query.is_empty()
@@ -99,7 +108,7 @@ impl HistoryView {
         });
         self.confirm_delete(ui.ctx(), p, lang);
         if let Some(notice) = self.notice {
-            ui.horizontal_wrapped(|ui| {
+            super::reading_row(ui, lang, 34.0, true, |ui| {
                 let (message, color) = match notice {
                     Notice::LoadFailed => (
                         tr(
@@ -160,14 +169,16 @@ impl HistoryView {
                     "لا توجد تحميلات تطابق البحث.",
                 )
             };
-            ui.label(RichText::new(empty).color(p.muted));
+            super::reading_row(ui, lang, 36.0, false, |ui| {
+                ui.label(RichText::new(empty).color(p.muted));
+            });
             return false;
         }
         let mut action = None;
         egui::ScrollArea::vertical()
             .id_salt("download_history")
             .auto_shrink([false, false])
-            .show_rows(ui, 83.0, visible.len(), |ui, rows| {
+            .show_rows(ui, 91.0, visible.len(), |ui, rows| {
                 for index in rows {
                     let entry = visible[index];
                     ui.push_id(&entry.task.id, |ui| {
@@ -228,7 +239,7 @@ impl HistoryView {
                 let path = pending.path.to_string_lossy();
                 ui.add(egui::Label::new(path.as_ref()).truncate())
                     .on_hover_text(path.as_ref());
-                ui.horizontal(|ui| {
+                super::reading_row(ui, lang, 34.0, false, |ui| {
                     canceled = ghost_button(
                         ui,
                         p,
@@ -278,9 +289,12 @@ fn history_row(
         .inner_margin(egui::Margin::symmetric(11.0, 7.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.0;
             let title = super::downloads_view::display_title(&task.title);
-            ui.add(egui::Label::new(RichText::new(title).strong().color(p.text)).truncate())
-                .on_hover_text(&task.file_path);
+            super::reading_row(ui, lang, 19.0, false, |ui| {
+                ui.add(egui::Label::new(RichText::new(title).strong().color(p.text)).truncate())
+                    .on_hover_text(&task.file_path);
+            });
             let date = entry
                 .completed_at
                 .and_then(|time| chrono::DateTime::from_timestamp(time, 0))
@@ -290,8 +304,10 @@ fn history_row(
                         .to_string()
                 })
                 .unwrap_or_else(|| tr(lang, "Completion time unavailable", "وقت الاكتمال غير متاح"));
-            ui.label(RichText::new(date).small().color(p.muted));
-            ui.horizontal_wrapped(|ui| {
+            super::reading_row(ui, lang, 16.0, false, |ui| {
+                ui.label(RichText::new(date).small().color(p.muted));
+            });
+            super::reading_row(ui, lang, 34.0, true, |ui| {
                 let has_file = !task.file_path.is_empty();
                 if ghost_button(
                     ui,

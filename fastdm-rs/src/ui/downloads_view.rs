@@ -47,7 +47,7 @@ impl Filter {
             Self::Waiting => tr(lang, "Waiting", "في الانتظار"),
             Self::Paused => tr(lang, "Paused", "متوقف"),
             Self::Done => tr(lang, "Completed", "مكتمل"),
-            Self::Review => tr(lang, "Needs attention", "يحتاج مراجعة"),
+            Self::Review => tr(lang, "Needs attention", "بحاجة إلى مراجعة"),
         }
     }
 }
@@ -97,11 +97,20 @@ pub fn render_downloads_view(
         .sum::<u64>();
     let mut open_composer = false;
     let rtl = lang == AppLanguage::Arabic;
+    super::reading_row(ui, lang, 34.0, false, |ui| {
+        ui.label(
+            RichText::new(tr(lang, "Downloads", "التحميلات"))
+                .size(25.0)
+                .strong()
+                .color(p.text),
+        );
+    });
+    ui.add_space(2.0);
     super::reading_row(ui, lang, 36.0, false, |ui| {
         open_composer = gradient_button(
             ui,
             p,
-            &tr(lang, "+ New download", "تحميل جديد +"),
+            &tr(lang, "+ New download", "+ تحميل جديد"),
             Vec2::new(148.0, 36.0),
         )
         .on_hover_text(tr(lang, "New download (Ctrl+N)", "تحميل جديد (Ctrl+N)"))
@@ -109,7 +118,9 @@ pub fn render_downloads_view(
         let search = ui.add(
             egui::TextEdit::singleline(&mut view.query)
                 .id_salt("queue_search")
-                .desired_width(245.0)
+                .desired_width((ui.available_width() - 200.0).clamp(120.0, 280.0))
+                .min_size(Vec2::new(0.0, 34.0))
+                .vertical_align(egui::Align::Center)
                 .hint_text(tr(lang, "Search downloads", "البحث في التحميلات"))
                 .horizontal_align(if rtl {
                     egui::Align::Max
@@ -172,7 +183,7 @@ pub fn render_downloads_view(
             );
         }
     });
-    ui.add_space(12.0);
+    ui.add_space(9.0);
 
     let (workspace, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
     let (queue, inspector) = workspace_panes(workspace, rtl);
@@ -181,21 +192,23 @@ pub fn render_downloads_view(
     } else {
         egui::Align::Min
     };
+    for panel in [queue, inspector] {
+        ui.painter().rect_filled(panel, 10.0, p.card);
+        ui.painter()
+            .rect_stroke(panel.shrink(0.5), 10.0, Stroke::new(1.0_f32, p.card_border));
+    }
+    let queue_inner = queue.shrink(14.0);
     let mut list_ui = ui.new_child(
         egui::UiBuilder::new()
             .id_salt("master_queue")
-            .max_rect(queue)
+            .max_rect(queue_inner)
             .layout(egui::Layout::top_down(align)),
     );
-    list_ui.set_clip_rect(ui.clip_rect().intersect(queue));
-    list_ui.label(
-        RichText::new(tr(lang, "Downloads", "التحميلات"))
-            .size(24.0)
-            .strong()
-            .color(p.text),
-    );
+    list_ui.set_clip_rect(ui.clip_rect().intersect(queue_inner));
+    list_ui.spacing_mut().item_spacing.y = 7.0;
     super::reading_row(&mut list_ui, lang, 32.0, true, |ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().button_padding.x = 9.0;
         for filter in [
             Filter::All,
             Filter::Running,
@@ -206,8 +219,13 @@ pub fn render_downloads_view(
         ] {
             let count = tasks.iter().filter(|task| filter.matches(task)).count();
             let selected = view.filter == filter;
-            let label = RichText::new(format!("{}  {count}", filter.label(lang)))
-                .color(if selected { p.text } else { p.muted });
+            let name = filter.label(lang);
+            let label = if rtl {
+                format!("{count}  {name}")
+            } else {
+                format!("{name}  {count}")
+            };
+            let label = RichText::new(label).color(if selected { p.text } else { p.muted });
             if ui.selectable_label(selected, label).clicked() && !selected {
                 view.filter = filter;
                 view.selected.clear();
@@ -239,7 +257,7 @@ pub fn render_downloads_view(
             ui.label(tr(
                 lang,
                 &format!("{count} selected"),
-                &format!("عدد الملفات المحددة {count}"),
+                &format!("ملفات محددة: {count}"),
             ));
             if ghost_button(
                 ui,
@@ -288,25 +306,21 @@ pub fn render_downloads_view(
         render_list(&mut list_ui, p, lang, &visible, view, manager);
     }
 
-    ui.painter().rect_filled(inspector, 9.0, p.sidebar);
-    ui.painter().rect_stroke(
-        inspector.shrink(0.5),
-        9.0,
-        Stroke::new(1.0_f32, p.card_border),
-    );
+    let inspector_inner = inspector.shrink(16.0);
     let mut detail_ui = ui.new_child(
         egui::UiBuilder::new()
             .id_salt("detail_panel")
-            .max_rect(inspector.shrink(15.0))
+            .max_rect(inspector_inner)
             .layout(egui::Layout::top_down(align)),
     );
-    detail_ui.set_clip_rect(ui.clip_rect().intersect(inspector));
+    detail_ui.set_clip_rect(ui.clip_rect().intersect(inspector_inner));
     detail_ui.label(
         RichText::new(tr(lang, "Download details", "تفاصيل التحميل"))
             .size(16.0)
             .strong()
             .color(p.text),
     );
+    detail_ui.spacing_mut().item_spacing.y = 9.0;
     detail_ui.separator();
     if let Some(task) = visible
         .iter()
@@ -335,8 +349,8 @@ pub fn render_downloads_view(
 }
 
 fn workspace_panes(rect: egui::Rect, rtl: bool) -> (egui::Rect, egui::Rect) {
-    let gap = 16.0;
-    if rect.width() < 705.0 {
+    let gap = 18.0;
+    if rect.width() < 740.0 {
         let split = rect.top() + (rect.height() - gap) * 0.56;
         return (
             egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), split)),

@@ -7,7 +7,7 @@ use crate::file_integrity::{HashMatch, HashStatus};
 use crate::manager::DownloadManager;
 use crate::models::{AppLanguage, DownloadPriority, DownloadTask};
 use crate::ui::arabic::{localize_status, shape_arabic, tr};
-use crate::ui::theme::{ghost_button, gradient_button, mix, paint_icon, with_alpha, Icon, Palette};
+use crate::ui::theme::{ghost_button, gradient_button, mix, paint_icon, Icon, Palette};
 
 use super::QueueView;
 
@@ -24,42 +24,37 @@ pub(super) fn render_list(
     view: &mut QueueView,
     manager: &DownloadManager,
 ) {
-    egui::Frame::none()
-        .fill(p.card)
-        .stroke(Stroke::new(1.0_f32, p.card_border))
-        .rounding(10.0)
-        .inner_margin(egui::Margin::same(10.0))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = Vec2::new(8.0, 3.0);
-            let name_width = (ui.available_width() - PICK - ICON - PROGRESS - 42.0).max(125.0);
-            super::super::reading_row(ui, lang, 26.0, false, |ui| {
-                let mut all = tasks.iter().all(|task| view.selected.contains(&task.id));
-                if ui
-                    .checkbox(&mut all, tr(lang, "Select visible", "تحديد الظاهر"))
-                    .changed()
-                {
-                    for task in tasks {
-                        if all {
-                            view.selected.insert(task.id.clone());
-                        } else {
-                            view.selected.remove(&task.id);
-                        }
-                    }
+    super::super::reading_row(ui, lang, 30.0, false, |ui| {
+        let mut all = tasks.iter().all(|task| view.selected.contains(&task.id));
+        if ui
+            .checkbox(
+                &mut all,
+                tr(lang, "Select visible files", "تحديد الملفات المعروضة"),
+            )
+            .changed()
+        {
+            for task in tasks {
+                if all {
+                    view.selected.insert(task.id.clone());
+                } else {
+                    view.selected.remove(&task.id);
                 }
-            });
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show_rows(ui, ROW_HEIGHT, tasks.len(), |ui, rows| {
-                    for index in rows {
-                        ui.push_id(&tasks[index].id, |ui| {
-                            let row = task_row(ui, p, lang, tasks[index], view, name_width);
-                            if tasks[index].state == "queued" {
-                                queue_drop(ui, p, &row, tasks[index], manager);
-                            }
-                        });
+            }
+        }
+    });
+    ui.separator();
+    let name_width = (ui.available_width() - PICK - ICON - PROGRESS - 56.0).max(36.0);
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show_rows(ui, ROW_HEIGHT + 1.0, tasks.len(), |ui, rows| {
+            for index in rows {
+                ui.push_id(&tasks[index].id, |ui| {
+                    let row = task_row(ui, p, lang, tasks[index], view, name_width);
+                    if tasks[index].state == "queued" {
+                        queue_drop(ui, p, &row, tasks[index], manager);
                     }
                 });
+            }
         });
 }
 
@@ -86,7 +81,7 @@ fn task_row(
     let mut checked = view.selected.contains(&task.id);
     let focused = view.detail.as_ref() == Some(&task.id);
     let fill = if focused {
-        mix(p.card, p.accent, 0.15)
+        mix(p.card_hover, p.accent, 0.09)
     } else if checked {
         p.nav_active
     } else {
@@ -94,9 +89,20 @@ fn task_row(
     };
     egui::Frame::none()
         .fill(fill)
+        .stroke(Stroke::new(
+            0.5_f32,
+            if focused {
+                mix(p.card_border, p.accent, 0.45)
+            } else {
+                p.card_border
+            },
+        ))
+        .inner_margin(egui::Margin::symmetric(8.0, 0.0))
         .rounding(8.0)
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             super::super::reading_row(ui, lang, ROW_HEIGHT, false, |ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
                 if ui
                     .add_sized(
                         [PICK, ROW_HEIGHT],
@@ -160,7 +166,7 @@ fn task_row(
                 }
 
                 let title = if task.title == "Fetching..." {
-                    tr(lang, "Getting file name…", "جاري جلب اسم الملف…")
+                    tr(lang, "Getting file name…", "جارٍ تحديد اسم الملف…")
                 } else {
                     display_title(&task.title)
                 };
@@ -169,14 +175,14 @@ fn task_row(
                         if task.status.starts_with("Finalizing media")
                             || task.status.starts_with("Merging") =>
                     {
-                        (tr(lang, "Preparing", "جاري التجهيز"), p.accent)
+                        (tr(lang, "Preparing", "جارٍ تجهيز الملف"), p.accent)
                     }
                     "running" => (tr(lang, "Downloading", "قيد التحميل"), p.accent),
                     "queued" => (tr(lang, "Waiting", "في الانتظار"), p.muted),
                     "done" => (tr(lang, "Completed", "مكتمل"), p.success),
-                    "paused" => (tr(lang, "Paused", "متوقف"), p.muted),
+                    "paused" => (tr(lang, "Paused", "متوقف مؤقتًا"), p.muted),
                     "expired" => (tr(lang, "Link expired", "انتهت صلاحية الرابط"), p.danger),
-                    _ => (tr(lang, "Needs attention", "يحتاج مراجعة"), p.danger),
+                    _ => (tr(lang, "Needs attention", "بحاجة إلى مراجعة"), p.danger),
                 };
                 let (text_rect, _) =
                     ui.allocate_exact_size(Vec2::new(name_width, ROW_HEIGHT), egui::Sense::hover());
@@ -216,12 +222,19 @@ fn task_row(
                     egui::Label::new(RichText::new(title).size(14.5).strong().color(p.text))
                         .truncate(),
                 );
-                let status = match task.speed_bytes_per_sec {
-                    Some(speed) => format!("{state}  ·  {}/s", format_bytes(speed)),
-                    None => state,
-                };
-                name_ui
-                    .add(egui::Label::new(RichText::new(status).small().color(color)).truncate());
+                super::super::reading_row(&mut name_ui, lang, 16.0, false, |ui| {
+                    ui.add(egui::Label::new(RichText::new(state).small().color(color)).truncate());
+                    if let Some(speed) = task.speed_bytes_per_sec {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("{}/s", format_bytes(speed)))
+                                    .small()
+                                    .color(p.muted),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
 
                 let progress = if task.state == "done" {
                     1.0
@@ -229,7 +242,7 @@ fn task_row(
                     (task.progress as f32).clamp(0.0, 1.0)
                 };
                 if task.state == "running" || progress > 0.0 {
-                    if progress_bar(ui, p, progress, task.state == "done")
+                    if progress_bar(ui, p, lang, progress, task.state == "done")
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .clicked()
                     {
@@ -283,28 +296,62 @@ fn priority_label(lang: AppLanguage, priority: DownloadPriority) -> String {
     }
 }
 
-fn progress_bar(ui: &mut egui::Ui, p: Palette, progress: f32, done: bool) -> egui::Response {
+fn progress_bar(
+    ui: &mut egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    progress: f32,
+    done: bool,
+) -> egui::Response {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(PROGRESS, ROW_HEIGHT), egui::Sense::click());
+    let rtl = lang == AppLanguage::Arabic;
+    let (bar_left, label_x, label_align) = if rtl {
+        (
+            rect.left() + 48.0,
+            rect.left() + 2.0,
+            egui::Align2::LEFT_CENTER,
+        )
+    } else {
+        (rect.left(), rect.right() - 2.0, egui::Align2::RIGHT_CENTER)
+    };
     let bar = egui::Rect::from_min_size(
-        egui::pos2(rect.left(), rect.center().y - 3.0),
+        egui::pos2(bar_left, rect.center().y - 3.0),
         Vec2::new(PROGRESS - 48.0, 6.0),
     );
-    ui.painter().rect_filled(bar, 3.0, with_alpha(p.muted, 40));
-    if progress > 0.0 {
-        let fill =
-            egui::Rect::from_min_size(bar.min, Vec2::new((bar.width() * progress).max(6.0), 6.0));
-        ui.painter()
-            .rect_filled(fill, 3.0, if done { p.success } else { p.accent });
-    }
+    paint_progress(ui, p, lang, bar, progress, done);
     ui.painter().text(
-        egui::pos2(rect.right() - 2.0, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
+        egui::pos2(label_x, rect.center().y),
+        label_align,
         format!("{:.0}%", progress * 100.0),
         FontId::monospace(12.0),
         p.muted,
     );
     response
+}
+
+fn paint_progress(
+    ui: &egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    bar: egui::Rect,
+    progress: f32,
+    done: bool,
+) {
+    ui.painter()
+        .rect_filled(bar, 3.0, mix(p.card, p.muted, 0.30));
+    if progress > 0.0 {
+        let width = bar.width() * progress;
+        let left = if lang == AppLanguage::Arabic {
+            bar.right() - width
+        } else {
+            bar.left()
+        };
+        let fill =
+            egui::Rect::from_min_size(egui::pos2(left, bar.top()), Vec2::new(width, bar.height()));
+        ui.painter()
+            .rect_filled(fill, 3.0, if done { p.success } else { p.accent });
+    }
 }
 
 pub(crate) fn display_title(title: &str) -> String {
@@ -373,17 +420,26 @@ pub(super) fn render_details(
             (task.progress as f32).clamp(0.0, 1.0)
         };
         if task.state == "running" || progress > 0.0 {
-            ui.add(
-                egui::ProgressBar::new(progress)
-                    .desired_width(ui.available_width())
-                    .desired_height(16.0)
-                    .fill(if task.state == "done" {
-                        p.success
-                    } else {
-                        p.accent
-                    })
-                    .show_percentage(),
-            );
+            let done = task.state == "done";
+            super::super::reading_row(ui, lang, 19.0, false, |ui| {
+                ui.label(
+                    RichText::new(format!("{:.0}%", progress * 100.0))
+                        .monospace()
+                        .color(if done { p.success } else { p.text }),
+                );
+                let (bar, response) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width().max(0.0), 7.0),
+                    egui::Sense::hover(),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::ProgressIndicator,
+                        true,
+                        format!("{:.0}%", progress * 100.0),
+                    )
+                });
+                paint_progress(ui, p, lang, bar, progress, done);
+            });
         }
         if let Some(speed) = task.speed_bytes_per_sec {
             detail_value(
@@ -413,7 +469,7 @@ pub(super) fn render_details(
             );
         }
         ui.add_space(5.0);
-        super::super::reading_row(ui, lang, 34.0, false, |ui| {
+        super::super::reading_row(ui, lang, 36.0, true, |ui| {
             let primary = match task.state.as_str() {
                 "queued" | "running" => Some((tr(lang, "Pause", "إيقاف مؤقت"), "pause")),
                 "paused" | "error" => Some((tr(lang, "Resume", "استئناف"), "resume")),
@@ -423,7 +479,18 @@ pub(super) fn render_details(
                 _ => None,
             };
             if let Some((label, action)) = primary {
-                if gradient_button(ui, p, &label, Vec2::new(103.0, 34.0)).clicked() {
+                let size = Vec2::new(108.0, 36.0);
+                let action_button = if action == "open" {
+                    ui.add(
+                        egui::Button::new(RichText::new(label).strong().color(p.text))
+                            .min_size(size)
+                            .fill(p.nav_active)
+                            .stroke(Stroke::new(1.0_f32, p.card_border)),
+                    )
+                } else {
+                    gradient_button(ui, p, &label, size)
+                };
+                if action_button.clicked() {
                     match action {
                         "pause" => manager.pause_task(&task.id),
                         "resume" => {
@@ -445,7 +512,7 @@ pub(super) fn render_details(
                 ui,
                 p,
                 &tr(lang, "Open folder", "فتح المجلد"),
-                Vec2::new(106.0, 34.0),
+                Vec2::new(110.0, 36.0),
                 true,
             )
             .clicked()
@@ -467,7 +534,7 @@ pub(super) fn render_details(
             let draft_id = ui.id().with((&task.id, "replacement_link"));
             let (mut text, mut rejected): (String, bool) =
                 ui.data(|data| data.get_temp(draft_id).unwrap_or_default());
-            ui.horizontal_wrapped(|ui| {
+            super::super::reading_row(ui, lang, 34.0, true, |ui| {
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut text)
@@ -508,76 +575,90 @@ pub(super) fn render_details(
             ui.add_space(8.0);
         }
         ui.separator();
-        egui::CollapsingHeader::new(tr(lang, "More options", "خيارات إضافية"))
-            .id_salt("task_advanced")
-            .show(ui, |ui| {
-                if task.state != "done" {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(tr(lang, "Queue priority", "أولوية التحميل"));
-                        let mut priority = task.priority;
-                        egui::ComboBox::from_id_salt((&task.id, "queue_priority"))
-                            .selected_text(priority_label(lang, priority))
-                            .show_ui(ui, |ui| {
-                                for option in DownloadPriority::ALL {
-                                    ui.selectable_value(
-                                        &mut priority,
-                                        option,
-                                        priority_label(lang, option),
-                                    );
-                                }
-                            });
-                        if priority != task.priority {
-                            manager.set_task_priority(&task.id, priority);
-                        }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(tr(
-                            lang,
-                            "Task speed limit (KB/s)",
-                            "حد سرعة التحميل (كيلوبايت/ث)",
-                        ));
-                        let mut limit = task.speed_limit_kib;
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut limit)
-                                    .range(0..=crate::models::MAX_SPEED_LIMIT_KIB),
-                            )
-                            .changed()
-                        {
-                            manager.set_task_speed_limit(&task.id, limit);
-                        }
-                    });
-                    ui.label(
-                        RichText::new(tr(
-                            lang,
-                            "Enter 0 to use the global limit. Changes apply on start or resume.",
-                            "أدخل 0 لاستخدام الحد العام. تُطبّق التغييرات عند البدء أو الاستئناف.",
-                        ))
-                        .size(12.0)
-                        .color(p.muted),
-                    );
-                }
-                integrity_details(ui, p, lang, task, manager, rt);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(tr(lang, "Copy link", "نسخ الرابط")).clicked() {
-                        ui.ctx().copy_text(task.url.clone());
-                    }
-                    if matches!(task.state.as_str(), "running" | "queued") {
-                        if ui
-                            .button(tr(lang, "Cancel download", "إلغاء التحميل"))
-                            .clicked()
-                        {
-                            manager.cancel_task(&task.id);
-                        }
-                    } else if ui
-                        .button(tr(lang, "Remove from queue", "إزالة من الطابور"))
-                        .clicked()
-                    {
-                        manager.remove_task(&task.id);
-                        *detail = None;
+        let options_id = ui.make_persistent_id((&task.id, "task_advanced"));
+        let mut options = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.ctx(),
+            options_id,
+            false,
+        );
+        super::super::reading_row(ui, lang, 32.0, false, |ui| {
+            let label = if options.is_open() {
+                tr(lang, "Hide extra options", "إخفاء الخيارات الإضافية")
+            } else {
+                tr(lang, "More options", "خيارات إضافية")
+            };
+            if ui.button(label).clicked() {
+                options.toggle(ui);
+            }
+        });
+        options.show_body_unindented(ui, |ui| {
+            if task.state != "done" {
+                super::super::reading_row(ui, lang, 34.0, true, |ui| {
+                    ui.label(tr(lang, "Queue priority", "أولوية التحميل"));
+                    let mut priority = task.priority;
+                    egui::ComboBox::from_id_salt((&task.id, "queue_priority"))
+                        .selected_text(priority_label(lang, priority))
+                        .show_ui(ui, |ui| {
+                            for option in DownloadPriority::ALL {
+                                ui.selectable_value(
+                                    &mut priority,
+                                    option,
+                                    priority_label(lang, option),
+                                );
+                            }
+                        });
+                    if priority != task.priority {
+                        manager.set_task_priority(&task.id, priority);
                     }
                 });
+                super::super::reading_row(ui, lang, 34.0, true, |ui| {
+                    ui.label(tr(
+                        lang,
+                        "Task speed limit (KB/s)",
+                        "حد سرعة التحميل (كيلوبايت/ث)",
+                    ));
+                    let mut limit = task.speed_limit_kib;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut limit)
+                                .range(0..=crate::models::MAX_SPEED_LIMIT_KIB),
+                        )
+                        .changed()
+                    {
+                        manager.set_task_speed_limit(&task.id, limit);
+                    }
+                });
+                ui.label(
+                    RichText::new(tr(
+                        lang,
+                        "Enter 0 to use the global limit. Changes apply on start or resume.",
+                        "أدخل 0 لاستخدام الحد العام. تُطبّق التغييرات عند البدء أو الاستئناف.",
+                    ))
+                    .size(12.0)
+                    .color(p.muted),
+                );
+            }
+            integrity_details(ui, p, lang, task, manager, rt);
+            super::super::reading_row(ui, lang, 34.0, true, |ui| {
+                if ui.button(tr(lang, "Copy link", "نسخ الرابط")).clicked() {
+                    ui.ctx().copy_text(task.url.clone());
+                }
+                if matches!(task.state.as_str(), "running" | "queued") {
+                    if ui
+                        .button(tr(lang, "Cancel download", "إلغاء التحميل"))
+                        .clicked()
+                    {
+                        manager.cancel_task(&task.id);
+                    }
+                } else if ui
+                    .button(tr(lang, "Remove from queue", "إزالة من قائمة التحميلات"))
+                    .clicked()
+                {
+                    manager.remove_task(&task.id);
+                    *detail = None;
+                }
             });
+        });
     });
 }
 
@@ -668,7 +749,7 @@ fn hash_row(
     computed: Option<&str>,
 ) -> bool {
     let mut changed = false;
-    ui.horizontal_wrapped(|ui| {
+    super::super::reading_row(ui, lang, 34.0, true, |ui| {
         ui.label(label);
         changed = ui
             .add(
@@ -690,7 +771,7 @@ fn hash_row(
         }
     });
     if let Some(value) = computed {
-        ui.horizontal_wrapped(|ui| {
+        super::super::reading_row(ui, lang, 34.0, true, |ui| {
             ui.add(egui::Label::new(RichText::new(value).monospace().size(11.5)).truncate())
                 .on_hover_text(value);
             if ghost_button(

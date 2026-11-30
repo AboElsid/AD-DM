@@ -25,6 +25,8 @@ scraper = "0.24"
 regex = "1"
 percent-encoding = "2"
 csv = "1"
+unicode-bidi = "0.3.18"
+unicode-segmentation = "1.13.3"
 
 [target.'cfg(windows)'.dependencies]
 base64 = "0.22"

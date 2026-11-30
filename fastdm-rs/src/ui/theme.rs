@@ -47,17 +47,17 @@ pub fn palette(theme: AppTheme) -> Palette {
         },
         // True black
         AppTheme::OledRed => Palette {
-            bg: Color32::from_rgb(0, 0, 0),
-            sidebar: Color32::from_rgb(10, 10, 10),
-            card: Color32::from_rgb(20, 20, 20),
-            card_hover: Color32::from_rgb(30, 30, 30),
-            card_border: Color32::from_rgb(44, 44, 44),
-            input_bg: Color32::from_rgb(10, 10, 10),
+            bg: Color32::from_rgb(16, 17, 19),
+            sidebar: Color32::from_rgb(22, 23, 26),
+            card: Color32::from_rgb(24, 25, 28),
+            card_hover: Color32::from_rgb(34, 35, 39),
+            card_border: Color32::from_rgb(52, 54, 58),
+            input_bg: Color32::from_rgb(18, 19, 22),
             text: Color32::from_rgb(244, 244, 244),
-            muted: Color32::from_rgb(150, 150, 150),
-            accent: Color32::from_rgb(225, 60, 60),
-            accent2: Color32::from_rgb(225, 60, 60),
-            accent_btn: Color32::from_rgb(200, 40, 40),
+            muted: Color32::from_rgb(173, 174, 180),
+            accent: Color32::from_rgb(243, 109, 109),
+            accent2: Color32::from_rgb(235, 92, 92),
+            accent_btn: Color32::from_rgb(176, 42, 49),
             success: Color32::from_rgb(76, 194, 120),
             danger: Color32::from_rgb(255, 110, 110),
             nav_active: Color32::from_rgb(40, 40, 40),
@@ -135,7 +135,7 @@ pub fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.card_border);
     visuals.widgets.open.rounding = r;
 
-    visuals.selection.bg_fill = with_alpha(p.accent, 90);
+    visuals.selection.bg_fill = mix(p.card, p.accent, if light { 0.18 } else { 0.22 });
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
 
     let mut style = (*ctx.style()).clone();
@@ -146,7 +146,7 @@ pub fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
     style.spacing.slider_width = 220.0;
     style.text_styles.insert(TextStyle::Body, FontId::proportional(14.0));
     style.text_styles.insert(TextStyle::Button, FontId::proportional(13.5));
-    style.text_styles.insert(TextStyle::Small, FontId::proportional(11.5));
+    style.text_styles.insert(TextStyle::Small, FontId::proportional(12.0));
     style.text_styles.insert(TextStyle::Heading, FontId::proportional(24.0));
     ctx.set_style(style);
 }

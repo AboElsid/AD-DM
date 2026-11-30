@@ -33,6 +33,25 @@ pub fn render_settings_view(
     ext_report: &mut ExtensionReport,
     open_wizard: &mut bool,
 ) {
+    let mut lane = ui.available_rect_before_wrap();
+    let inset = ((lane.width() - 880.0) * 0.5).max(0.0);
+    lane.min.x += inset;
+    lane.max.x -= inset;
+    let align = if settings.language == AppLanguage::Arabic { Align::Max } else { Align::Min };
+    ui.scope_builder(egui::UiBuilder::new().max_rect(lane).layout(Layout::top_down(align)), |ui| {
+        render_settings_lane(ctx, ui, p, settings, manager, ext_report, open_wizard);
+    });
+}
+
+fn render_settings_lane(
+    ctx: &egui::Context,
+    ui: &mut egui::Ui,
+    p: Palette,
+    settings: &mut AppSettings,
+    manager: &DownloadManager,
+    ext_report: &mut ExtensionReport,
+    open_wizard: &mut bool,
+) {
     let lang = settings.language;
     ui.data_mut(|data| data.insert_temp(egui::Id::new("settings_language"), lang));
     let mut changed = false;
@@ -42,7 +61,7 @@ pub fn render_settings_view(
 
     let saved_id = egui::Id::new("settings_saved_at");
     let now = ui.input(|i| i.time);
-    ui.horizontal(|ui| {
+    super::reading_row(ui, lang, 34.0, false, |ui| {
         ui.label(
             RichText::new(tr(lang, "Settings", "الإعدادات"))
                 .size(25.0)
@@ -70,7 +89,7 @@ pub fn render_settings_view(
             }
         }
     });
-    ui.add_space(14.0);
+    ui.add_space(2.0);
 
     let section_id = egui::Id::new("settings_section");
     let mut section = ui.data(|data| data.get_temp(section_id).unwrap_or_default());
@@ -81,7 +100,7 @@ pub fn render_settings_view(
             (
                 SettingsSection::Queue,
                 "Queue and history",
-                "الطابور والسجل",
+                "قائمة التحميلات والسجل",
             ),
             (SettingsSection::Connections, "Connections", "الاتصالات"),
         ] {
@@ -94,17 +113,19 @@ pub fn render_settings_view(
         }
     });
     ui.data_mut(|data| data.insert_temp(section_id, section));
-    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(5.0);
 
     egui::ScrollArea::vertical().id_salt(("settings_scroll", section as u8))
         .auto_shrink([false, false]).show(ui, |ui| {
-        ui.set_max_width(760.0);
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 8.0;
 
         match section {
             SettingsSection::General => {
                 group(ui, p, Icon::Grid, &tr(lang, "Appearance", "المظهر"), |ui| {
                     row(ui, p, &tr(lang, "Language", "اللغة"), "", false, |ui| {
-                        ui.allocate_ui(Vec2::new(220.0, 36.0), |ui| {
+                        ui.allocate_ui_with_layout(Vec2::new(220.0, 38.0), Layout::left_to_right(Align::Center), |ui| {
                             let mut value = settings.language;
                             segmented(
                                 ui,
@@ -122,27 +143,35 @@ pub fn render_settings_view(
                         });
                     });
 
-                    ui.add_space(12.0);
-                    ui.label(RichText::new(tr(lang, "Theme", "الثيم")).size(13.5).strong().color(p.text));
                     ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
+                    super::reading_row(ui, lang, 22.0, false, |ui| {
+                        ui.label(RichText::new(tr(lang, "Color theme", "نمط الألوان")).size(13.5).strong().color(p.text));
+                    });
+                    ui.add_space(4.0);
+                    super::reading_row(ui, lang, 116.0, true, |ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(12.0, 8.0);
                         for (theme_val, en, ar) in [
                             (AppTheme::OledBlack, "Dark", "داكن"),
-                            (AppTheme::OledRed, "Black & red", "أسود وأحمر"),
+                            (AppTheme::OledRed, "Black & red", "أسود بلمسات حمراء"),
                             (AppTheme::LightFluent, "Light", "فاتح"),
                         ] {
-                            if theme_tile(ui, p, theme_val, &tr(lang, en, ar), settings.theme == theme_val) {
+                            let label = tr(lang, en, ar);
+                            let picked = ui.allocate_ui_with_layout(
+                                Vec2::new(150.0, 116.0),
+                                Layout::top_down(Align::Center),
+                                |ui| theme_tile(ui, p, theme_val, &label, settings.theme == theme_val),
+                            ).inner;
+                            if picked {
                                 settings.theme = theme_val;
                                 apply_theme(ctx, theme_val);
                                 changed = true;
                             }
                         }
                     });
-                    ui.add_space(12.0);
+                    ui.add_space(5.0);
                 });
 
-                ui.add_space(18.0);
+                ui.add_space(10.0);
 
                 #[cfg(windows)]
                 {
@@ -483,13 +512,13 @@ pub fn render_settings_view(
                     }
 
                     ui.add_space(12.0);
-                    ui.horizontal_wrapped(|ui| {
+                    super::reading_row(ui, lang, 34.0, true, |ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                         let size = Vec2::new(124.0, 32.0);
                         if ghost_button(ui, p, &tr(lang, "Setup guide", "دليل الربط"), size, true).clicked() {
                             *open_wizard = true;
                         }
-                        if ghost_button(ui, p, &tr(lang, "Re-check", "إعادة فحص"), size, true).clicked() {
+                        if ghost_button(ui, p, &tr(lang, "Re-check", "إعادة الفحص"), size, true).clicked() {
                             rescan = true;
                         }
                         if ghost_button(ui, p, &tr(lang, "Copy path", "نسخ المسار"), size, true).clicked() {
@@ -608,7 +637,7 @@ fn schedule_settings(
                         Vec2::new(252.0, 0.0),
                         Layout::left_to_right(Align::Center),
                         |ui| {
-                            ui.horizontal_wrapped(|ui| {
+                            super::reading_row(ui, lang, 34.0, true, |ui| {
                                 for (day, (en, ar)) in schedule.weekdays.iter_mut().zip([
                                     ("Mon", "الاثنين"),
                                     ("Tue", "الثلاثاء"),
@@ -656,13 +685,13 @@ fn startup_settings(
                 tr(
                     lang,
                     "Launch AD-DM when you sign in to Windows.",
-                    "شغّل AD-DM عند تسجيل الدخول إلى ويندوز.",
+                    "شغّل AD-DM تلقائيًا عند تسجيل الدخول إلى Windows.",
                 )
             };
             row(
                 ui,
                 p,
-                &tr(lang, "Start with Windows", "التشغيل مع ويندوز"),
+                &tr(lang, "Start with Windows", "التشغيل عند تسجيل الدخول"),
                 &hint,
                 false,
                 |ui| {
@@ -684,12 +713,12 @@ fn startup_settings(
                 &tr(
                     lang,
                     "Start minimized to tray",
-                    "البدء مصغّراً إلى علبة النظام",
+                    "البدء في منطقة الإشعارات",
                 ),
                 &tr(
                     lang,
                     "Open AD-DM from its tray icon after launch.",
-                    "افتح AD-DM من أيقونته في علبة النظام بعد التشغيل.",
+                    "افتح AD-DM من أيقونته بجوار الساعة.",
                 ),
                 true,
                 |ui| changed |= toggle(ui, p, &mut settings.start_minimized_to_tray),
@@ -942,21 +971,22 @@ fn group(ui: &mut egui::Ui, p: Palette, icon: Icon, title: &str, body: impl FnOn
         data.get_temp::<AppLanguage>(egui::Id::new("settings_language"))
             .unwrap_or_default()
     });
-    super::reading_row(ui, lang, 21.0, false, |ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-        paint_icon(ui.painter(), icon, rect.center(), 6.5, p.muted);
-        ui.label(RichText::new(title).size(13.0).strong().color(p.muted));
-    });
-    ui.add_space(6.0);
     egui::Frame::none()
         .fill(p.card)
         .stroke(Stroke::new(1.0_f32, p.card_border))
-        .rounding(8.0)
-        .inner_margin(Margin::symmetric(16.0, 0.0))
+        .rounding(10.0)
+        .inner_margin(Margin::symmetric(18.0, 12.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
+            super::reading_row(ui, lang, 28.0, false, |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(17.0), Sense::hover());
+                paint_icon(ui.painter(), icon, rect.center(), 6.5, p.muted);
+                ui.label(RichText::new(title).size(15.0).strong().color(p.text));
+            });
+            ui.add_space(5.0);
+            ui.separator();
             body(ui);
         });
 }
@@ -972,16 +1002,16 @@ fn row(
 ) {
     let bg_idx = ui.painter().add(Shape::Noop);
     let top = ui.cursor().top();
-    ui.add_space(12.0);
+    ui.add_space(8.0);
     let lang = ui.data(|data| {
         data.get_temp::<AppLanguage>(egui::Id::new("settings_language"))
             .unwrap_or_default()
     });
     let rtl = lang == AppLanguage::Arabic;
     super::reading_row(ui, lang, 32.0, false, |ui| {
-        let left_w = (ui.available_width() * 0.5).max(180.0);
+        let text_width = ui.available_width() * 0.48;
         ui.allocate_ui_with_layout(
-            Vec2::new(left_w, 0.0),
+            Vec2::new(text_width, 0.0),
             Layout::top_down(if rtl { Align::Max } else { Align::Min }),
             |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -992,15 +1022,12 @@ fn row(
             },
         );
         ui.with_layout(
-            if rtl {
-                Layout::left_to_right(Align::Center)
-            } else {
-                Layout::right_to_left(Align::Center)
-            },
+            if rtl { Layout::left_to_right(Align::Center) } else { Layout::right_to_left(Align::Center) }
+                .with_main_wrap(true),
             control,
         );
     });
-    ui.add_space(12.0);
+    ui.add_space(8.0);
     {
         let full = ui.available_rect_before_wrap();
         let rect = egui::Rect::from_min_max(
@@ -1056,116 +1083,86 @@ fn toggle(ui: &mut egui::Ui, p: Palette, on: &mut bool) -> bool {
 
 fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selected: bool) -> bool {
     let tp = palette(theme);
-    let mut clicked = false;
+    ui.spacing_mut().item_spacing.y = 5.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(148.0, 92.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(
+        egui::WidgetType::SelectableLabel, true, selected, label));
+    let painter = ui.painter();
 
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(148.0, 92.0), Sense::click());
-        let painter = ui.painter();
+    painter.rect_filled(rect, 8.0, tp.bg);
 
-        painter.rect_filled(rect, 8.0, tp.bg);
+    let nav = egui::Rect::from_min_size(rect.min + egui::vec2(1.0, 1.0), egui::vec2(rect.width() - 2.0, 18.0));
+    painter.rect_filled(nav, 6.0, tp.sidebar);
+    painter.rect_filled(egui::Rect::from_min_size(nav.min + egui::vec2(7.0, 5.0), egui::vec2(9.0, 9.0)), 2.0, tp.accent_btn);
+    for offset in [23.0, 41.0, 58.0] {
+        let tab = egui::Rect::from_min_size(nav.min + egui::vec2(offset, 8.0), egui::vec2(12.0, 3.0));
+        painter.rect_filled(tab, 1.5, tp.muted);
+    }
+    painter.rect_filled(egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 25.0), egui::vec2(38.0, 6.0)), 2.0, tp.accent_btn);
+    let inspector = egui::Rect::from_min_max(rect.min + egui::vec2(97.0, 37.0), rect.max - egui::vec2(8.0, 8.0));
+    painter.rect_filled(inspector, 4.0, tp.card);
+    painter.rect_stroke(inspector, 4.0, Stroke::new(1.0_f32, tp.card_border));
+    painter.rect_filled(egui::Rect::from_min_size(inspector.min + egui::vec2(6.0, 9.0), egui::vec2(22.0, 3.0)), 1.5, tp.muted);
+    painter.rect_filled(egui::Rect::from_min_size(inspector.min + egui::vec2(6.0, 22.0), egui::vec2(27.0, 3.0)), 1.5, tp.success);
 
-        let side = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 1.0, rect.top() + 1.0),
-            egui::pos2(rect.left() + 38.0, rect.bottom() - 1.0),
+    for i in 0..2 {
+        let top = rect.top() + 37.0 + i as f32 * 26.0;
+        let card = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 8.0, top),
+            egui::pos2(rect.left() + 91.0, top + 21.0),
         );
-        painter.rect_filled(
-            side,
-            egui::Rounding {
-                nw: 7.0,
-                ne: 0.0,
-                sw: 7.0,
-                se: 0.0,
-            },
-            tp.sidebar,
-        );
-        for i in 0..3 {
-            let y = side.top() + 22.0 + i as f32 * 12.0;
-            let w = if i == 0 { 22.0 } else { 16.0 };
-            let col = if i == 0 {
-                tp.accent
-            } else {
-                with_alpha(tp.muted, 90)
-            };
-            painter.rect_filled(
-                egui::Rect::from_min_size(egui::pos2(side.left() + 8.0, y), egui::vec2(w, 4.0)),
-                2.0,
-                col,
-            );
-        }
+        painter.rect_filled(card, 5.0, tp.card);
+        painter.rect_stroke(card, 5.0, Stroke::new(1.0_f32, tp.card_border));
         painter.rect_filled(
             egui::Rect::from_min_size(
-                egui::pos2(side.left() + 8.0, side.top() + 7.0),
-                egui::vec2(10.0, 10.0),
+                egui::pos2(card.left() + 6.0, card.top() + 7.0),
+                egui::vec2(34.0, 4.0),
             ),
-            3.0,
-            tp.accent_btn,
+            2.0,
+            with_alpha(tp.text, 150),
         );
-
-        for i in 0..2 {
-            let top = rect.top() + 14.0 + i as f32 * 36.0;
-            let card = egui::Rect::from_min_max(
-                egui::pos2(rect.left() + 46.0, top),
-                egui::pos2(rect.right() - 8.0, top + 30.0),
-            );
-            painter.rect_filled(card, 5.0, tp.card);
-            painter.rect_stroke(card, 5.0, Stroke::new(1.0_f32, tp.card_border));
-            painter.rect_filled(
-                egui::Rect::from_min_size(
-                    egui::pos2(card.left() + 6.0, card.top() + 7.0),
-                    egui::vec2(34.0, 4.0),
-                ),
-                2.0,
-                with_alpha(tp.text, 150),
-            );
-            let track = egui::Rect::from_min_size(
-                egui::pos2(card.left() + 6.0, card.bottom() - 11.0),
-                egui::vec2(card.width() - 12.0, 4.0),
-            );
-            painter.rect_filled(track, 2.0, with_alpha(tp.muted, 50));
-            let fill_w = track.width() * if i == 0 { 0.65 } else { 1.0 };
-            painter.rect_filled(
-                egui::Rect::from_min_size(track.min, egui::vec2(fill_w, 4.0)),
-                2.0,
-                if i == 0 { tp.accent } else { tp.success },
-            );
-        }
-
-        let t_sel = ui.ctx().animate_bool_with_time(resp.id, selected, 0.15);
-        let t_hov = ui
-            .ctx()
-            .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
-        let border = mix(mix(p.card_border, p.accent, 0.5 * t_hov), p.accent, t_sel);
-        painter.rect_stroke(rect, 8.0, Stroke::new(1.0 + t_sel, border));
-        if t_sel > 0.02 {
-            let c = egui::pos2(rect.right() - 12.0, rect.top() + 12.0);
-            painter.circle_filled(c, 8.0 * t_sel, p.accent_btn);
-            if t_sel > 0.7 {
-                let st = Stroke::new(1.6_f32, egui::Color32::WHITE);
-                painter.add(Shape::line(
-                    vec![
-                        egui::pos2(c.x - 3.2, c.y + 0.2),
-                        egui::pos2(c.x - 0.8, c.y + 2.6),
-                        egui::pos2(c.x + 3.4, c.y - 2.4),
-                    ],
-                    st,
-                ));
-            }
-        }
-
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if resp.clicked() {
-            clicked = true;
-        }
-
-        ui.label(
-            RichText::new(label)
-                .size(12.5)
-                .color(if selected { p.text } else { p.muted }),
+        let track = egui::Rect::from_min_size(
+            egui::pos2(card.left() + 6.0, card.bottom() - 6.0),
+            egui::vec2(card.width() - 12.0, 4.0),
         );
-    });
+        painter.rect_filled(track, 2.0, with_alpha(tp.muted, 50));
+        let fill_w = track.width() * if i == 0 { 0.65 } else { 1.0 };
+        painter.rect_filled(
+            egui::Rect::from_min_size(track.min, egui::vec2(fill_w, 4.0)),
+            2.0,
+            if i == 0 { tp.accent } else { tp.success },
+        );
+    }
 
-    clicked
+    let t_sel = ui.ctx().animate_bool_with_time(resp.id, selected, 0.15);
+    let t_hov = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
+    let border = mix(mix(p.card_border, p.accent, 0.5 * t_hov), p.accent, t_sel);
+    painter.rect_stroke(rect, 8.0, Stroke::new(1.0 + t_sel, border));
+    if t_sel > 0.02 {
+        let c = egui::pos2(rect.right() - 12.0, rect.top() + 12.0);
+        painter.circle_filled(c, 8.0 * t_sel, p.accent_btn);
+        if t_sel > 0.7 {
+            let st = Stroke::new(1.6_f32, egui::Color32::WHITE);
+            painter.add(Shape::line(
+                vec![
+                    egui::pos2(c.x - 3.2, c.y + 0.2),
+                    egui::pos2(c.x - 0.8, c.y + 2.6),
+                    egui::pos2(c.x + 3.4, c.y - 2.4),
+                ],
+                st,
+            ));
+        }
+    }
+
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    ui.label(
+        RichText::new(label)
+            .size(12.5)
+            .color(if selected { p.text } else { p.muted }),
+    );
+    resp.clicked()
 }

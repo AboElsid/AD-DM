@@ -1,13 +1,16 @@
 use eframe::egui;
+use unicode_bidi::{bidi_class, BidiClass, BidiInfo, Level};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::models::AppLanguage;
 
 pub fn install_arabic_font(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     const EMBEDDED_FONT: &[u8] = include_bytes!("../../assets/arabic_font.ttf");
-    fonts
-        .font_data
-        .insert("ibm_plex_arabic".to_owned(), egui::FontData::from_static(EMBEDDED_FONT));
+    fonts.font_data.insert(
+        "ibm_plex_arabic".to_owned(),
+        egui::FontData::from_static(EMBEDDED_FONT),
+    );
     if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
         fam.insert(0, "ibm_plex_arabic".to_owned());
     }
@@ -65,7 +68,9 @@ fn forms(c: char) -> Option<(char, char, Option<char>, Option<char>)> {
 }
 
 fn connects_left(c: char) -> bool {
-    forms(c).map(|(_, _, init, _)| init.is_some()).unwrap_or(false)
+    forms(c)
+        .map(|(_, _, init, _)| init.is_some())
+        .unwrap_or(false)
 }
 
 pub fn shape_arabic(input: &str) -> String {
@@ -74,96 +79,79 @@ pub fn shape_arabic(input: &str) -> String {
     }
 
     let chars: Vec<char> = input.chars().collect();
-    let mut shaped: Vec<char> = Vec::with_capacity(chars.len());
+    let mut logical = String::with_capacity(input.len());
+    let mut previous = None;
     let mut i = 0;
-
     while i < chars.len() {
-        let c = chars[i];
-        if c == 'ل' && i + 1 < chars.len() {
-            let prev_conn = i > 0 && connects_left(chars[i - 1]);
-            let lig = match chars[i + 1] {
-                'ا' => Some(if prev_conn { '\u{FEFC}' } else { '\u{FEFB}' }),
-                'أ' => Some(if prev_conn { '\u{FEF8}' } else { '\u{FEF7}' }),
-                'إ' => Some(if prev_conn { '\u{FEFA}' } else { '\u{FEF9}' }),
-                'آ' => Some(if prev_conn { '\u{FEF6}' } else { '\u{FEF5}' }),
+        let ch = chars[i];
+        if bidi_class(ch) == BidiClass::NSM {
+            logical.push(ch);
+            i += 1;
+            continue;
+        }
+        let next_index =
+            (i + 1..chars.len()).find(|&index| bidi_class(chars[index]) != BidiClass::NSM);
+        let next = next_index.map(|index| chars[index]);
+        let joined_before = previous.is_some_and(connects_left);
+        if ch == 'ل' {
+            let ligature = match next {
+                Some('ا') => Some(('ﻻ', 'ﻼ')),
+                Some('أ') => Some(('ﻷ', 'ﻸ')),
+                Some('إ') => Some(('ﻹ', 'ﻺ')),
+                Some('آ') => Some(('ﻵ', 'ﻶ')),
                 _ => None,
             };
-            if let Some(l) = lig {
-                shaped.push(l);
-                i += 2;
+            if let (Some((isolated, final_form)), Some(next_index)) = (ligature, next_index) {
+                logical.push(if joined_before { final_form } else { isolated });
+                logical.extend(chars[i + 1..next_index].iter().copied());
+                previous = next;
+                i = next_index + 1;
                 continue;
             }
         }
-
-        if let Some((iso, fin, init, med)) = forms(c) {
-            let prev_conn = i > 0 && connects_left(chars[i - 1]);
-            let next_ar = i + 1 < chars.len() && forms(chars[i + 1]).is_some();
-            let ch = match (prev_conn, next_ar) {
-                (true, true) => med.unwrap_or(fin),
-                (true, false) => fin,
-                (false, true) => init.unwrap_or(iso),
-                (false, false) => iso,
-            };
-            shaped.push(ch);
-        } else {
-            let mirrored = match c {
-                '(' => ')',
-                ')' => '(',
-                '[' => ']',
-                ']' => '[',
-                '{' => '}',
-                '}' => '{',
-                _ => c,
-            };
-            shaped.push(mirrored);
-        }
+        let glyph = forms(ch).map_or(ch, |(isolated, final_form, initial, medial)| {
+            match (joined_before, next.and_then(forms).is_some()) {
+                (true, true) => medial.unwrap_or(final_form),
+                (true, false) => final_form,
+                (false, true) => initial.unwrap_or(isolated),
+                (false, false) => isolated,
+            }
+        });
+        logical.push(glyph);
+        previous = Some(ch);
         i += 1;
     }
 
-    let mut tokens: Vec<String> = Vec::new();
-    let mut buf = String::new();
-    let mut in_ltr = false;
-
-    let is_strong_ltr = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '.' | ':' | '/' | '_' | '%');
-    let is_weak_ltr_joiner = |ch: char| matches!(ch, ' ' | '+' | '-');
-
-    for idx in 0..shaped.len() {
-        let ch = shaped[idx];
-        let mut is_ltr = is_strong_ltr(ch);
-        if !is_ltr && in_ltr && is_weak_ltr_joiner(ch) {
-            let mut next_idx = idx + 1;
-            while next_idx < shaped.len() && is_weak_ltr_joiner(shaped[next_idx]) {
-                next_idx += 1;
-            }
-            if next_idx < shaped.len() && is_strong_ltr(shaped[next_idx]) {
-                is_ltr = true;
-            }
+    let bidi = BidiInfo::new(&logical, Some(Level::rtl()));
+    let mut visual = String::with_capacity(logical.len());
+    for paragraph in &bidi.paragraphs {
+        let line = logical[paragraph.range.clone()].trim_end_matches(['\r', '\n']);
+        let end = paragraph.range.start + line.len();
+        if line.is_empty() {
+            visual.push_str(&logical[paragraph.range.clone()]);
+            continue;
         }
-        if buf.is_empty() {
-            in_ltr = is_ltr;
-            buf.push(ch);
-        } else if is_ltr == in_ltr {
-            buf.push(ch);
-        } else {
-            if !in_ltr {
-                tokens.push(buf.chars().rev().collect());
+        let (levels, runs) = bidi.visual_runs(paragraph, paragraph.range.start..end);
+        for run in runs {
+            if levels[run.start].is_rtl() {
+                for cluster in logical[run].graphemes(true).rev() {
+                    visual.extend(cluster.chars().map(|letter| match letter {
+                        '(' => ')',
+                        ')' => '(',
+                        '[' => ']',
+                        ']' => '[',
+                        '{' => '}',
+                        '}' => '{',
+                        _ => letter,
+                    }));
+                }
             } else {
-                tokens.push(buf);
+                visual.push_str(&logical[run]);
             }
-            buf = String::from(ch);
-            in_ltr = is_ltr;
         }
+        visual.push_str(&logical[end..paragraph.range.end]);
     }
-    if !buf.is_empty() {
-        if !in_ltr {
-            tokens.push(buf.chars().rev().collect());
-        } else {
-            tokens.push(buf);
-        }
-    }
-
-    tokens.reverse();
-    tokens.concat()
+    visual
 }
 
 pub fn tr(lang: AppLanguage, en: &str, ar: &str) -> String {
@@ -179,13 +167,21 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
     }
     let low = raw.to_lowercase();
     if raw == crate::browser_session::SESSION_NEEDED {
-        return tr(lang, raw, "جلسة المتصفح مطلوبة؛ أرسل الرابط مجدداً من المتصفح");
+        return tr(
+            lang,
+            raw,
+            "جلسة المتصفح مطلوبة؛ أرسل الرابط مجدداً من المتصفح",
+        );
     }
     if raw == crate::browser_session::SESSION_REDIRECT {
         return tr(lang, raw, "تعذّر متابعة إعادة التوجيه باستخدام جلسة المتصفح");
     }
     if raw == crate::engines::media::MEDIA_UNSUPPORTED {
-        return tr(lang, raw, "لم يُعثر على وسائط قابلة للتحميل. جرّب رابط الفيديو أو الصوت نفسه");
+        return tr(
+            lang,
+            raw,
+            "لم يُعثر على وسائط قابلة للتحميل. جرّب رابط الفيديو أو الصوت نفسه",
+        );
     }
     if raw == crate::engines::media::MEDIA_SIGN_IN {
         return tr(lang, raw, "تتطلب الوسائط تسجيل الدخول في المتصفح");
@@ -194,70 +190,93 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
         return tr(lang, raw, "الوسائط محمية بإدارة الحقوق الرقمية (DRM)");
     }
     if raw == crate::browser_session::MEDIA_COOKIES_FAILED {
-        return tr(lang, raw, "تعذّرت على yt-dlp قراءة ملفات تعريف الارتباط من المتصفح");
+        return tr(
+            lang,
+            raw,
+            "تعذّرت على yt-dlp قراءة ملفات تعريف الارتباط من المتصفح",
+        );
     }
     if raw == crate::network_settings::INVALID_NETWORK_SETTINGS {
-        return tr(lang, raw, "إعدادات الخادم الوكيل أو وكيل المستخدم غير صالحة");
+        return tr(
+            lang,
+            raw,
+            "إعدادات الخادم الوكيل أو وكيل المستخدم غير صالحة",
+        );
     }
     if raw == crate::network_settings::MEDIA_PROXY_FAILED {
-        return tr(lang, raw, "توقف تحميل الوسائط مع إعدادات الخادم الوكيل الحالية");
+        return tr(
+            lang,
+            raw,
+            "توقف تحميل الوسائط مع إعدادات الخادم الوكيل الحالية",
+        );
     }
     if raw == crate::scheduler::SCHEDULE_WAIT {
-        return tr(lang, crate::scheduler::SCHEDULE_WAIT, "في انتظار الموعد المجدول");
+        return tr(
+            lang,
+            crate::scheduler::SCHEDULE_WAIT,
+            "في انتظار الموعد المجدول",
+        );
     }
     if raw == crate::link_refresh::EXPIRED_STATUS {
-        return tr(lang, crate::link_refresh::EXPIRED_STATUS, "انتهت صلاحية الرابط؛ الجزء المحمّل محفوظ");
+        return tr(
+            lang,
+            crate::link_refresh::EXPIRED_STATUS,
+            "انتهت صلاحية الرابط؛ الجزء المحمّل محفوظ",
+        );
     }
     if low.starts_with("source file changed") {
         return tr(lang, raw, "تغيّر الملف في المصدر؛ الجزء المحمّل محفوظ");
     }
     if low.starts_with("failed to launch yt-dlp") && low.contains("program not found") {
-        return shape_arabic("أداة تحميل الميديا yt-dlp غير موجودة.");
+        return shape_arabic("أداة تحميل الوسائط yt-dlp غير موجودة.");
     }
     if low.starts_with("source unavailable") {
         return shape_arabic("الرابط غير متاح؛ الجزء الذي تم تحميله محفوظ.");
     }
     if low.starts_with("server rejected resume") || low.starts_with("invalid server resume") {
-        return shape_arabic("السيرفر رفض استكمال التحميل؛ الجزء المحمّل محفوظ.");
+        return shape_arabic("الخادم رفض استكمال التحميل؛ الجزء المحمّل محفوظ.");
     }
     if low.starts_with("server did not support resuming") {
-        return shape_arabic("السيرفر لا يدعم الاستكمال؛ الجزء المحمّل محفوظ.");
+        return shape_arabic("الخادم لا يدعم الاستكمال؛ الجزء المحمّل محفوظ.");
     }
     if low.starts_with("queued") {
         return shape_arabic("في انتظار التحميل");
     }
     if low.starts_with("starting") {
-        return shape_arabic("جاري البدء...");
+        return shape_arabic("جارٍ بدء التحميل…");
     }
     if low.contains("fetching media") {
-        return shape_arabic("جاري جلب بيانات الفيديو...");
+        return shape_arabic("جارٍ جلب معلومات الوسائط…");
     }
     if low.contains("connecting") {
-        return shape_arabic("جاري الاتصال...");
+        return shape_arabic("جارٍ الاتصال…");
     }
     if low.starts_with("finalizing media") {
-        return shape_arabic("جاري تجهيز ملف الميديا...");
+        return shape_arabic("جارٍ تجهيز ملف الوسائط…");
     }
     if low.contains("merging") {
-        return shape_arabic("جاري الدمج والمعالجة بـ FFmpeg...");
+        return shape_arabic("جارٍ دمج الملف ومعالجته باستخدام FFmpeg…");
     }
     if low.starts_with("completed") {
-        return shape_arabic("اكتمل التحميل  •  تم الحفظ في المجلد");
+        return shape_arabic("اكتمل التحميل وحُفظ الملف");
     }
     if low.starts_with("paused") {
-        return shape_arabic("متوقف مؤقتاً — اضغط استكمال للمتابعة");
+        return shape_arabic("التحميل متوقف مؤقتًا. اختر «استئناف» للمتابعة.");
     }
     if low.starts_with("resuming") {
-        return shape_arabic("جاري الاستكمال من آخر نقطة...");
+        return shape_arabic("جارٍ استئناف التحميل…");
     }
     if low.starts_with("cancelled") {
         return shape_arabic("تم الإلغاء");
     }
-    if low.starts_with("interrupted") || low.starts_with("disconnected") || low.starts_with("network lost") {
-        return shape_arabic("انقطع الاتصال — اضغط استكمال عند عودة النت");
+    if low.starts_with("interrupted")
+        || low.starts_with("disconnected")
+        || low.starts_with("network lost")
+    {
+        return shape_arabic("انقطع الاتصال. اختر «استئناف» بعد عودة الإنترنت.");
     }
     if low.contains("retrying") || low.contains("auto-resuming") {
-        return shape_arabic("انقطع الاتصال — جاري إعادة المحاولة تلقائياً...");
+        return shape_arabic("انقطع الاتصال. جارٍ إعادة المحاولة تلقائيًا…");
     }
     raw.to_string()
 }
@@ -267,4 +286,19 @@ pub fn localize_quality(lang: AppLanguage, q: &str) -> String {
         return shape_arabic("أعلى جودة");
     }
     q.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_mixed_text_and_arabic_joining_marks() {
+        let shaped = shape_arabic("جارٍ تنزيل AD-DM (12.5 MB) بنسبة ١٢٪");
+        assert!(shaped.contains("AD-DM (12.5 MB)"));
+        assert!(shaped.contains("١٢"));
+        assert!(shape_arabic("بِب").contains("ﺑِ"));
+        assert_eq!(shape_arabic("Hello (file.zip)"), "Hello (file.zip)");
+        assert_eq!(shape_arabic("مرحبا\n\nنص").lines().count(), 3);
+    }
 }
