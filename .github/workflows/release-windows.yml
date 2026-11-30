@@ -3,12 +3,19 @@ name: Publish Windows release
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Add Setup to an existing stable release
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -31,11 +38,43 @@ jobs:
         run: |
           cargo test --manifest-path fastdm-rs/Cargo.toml --locked
           if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
-          ./scripts/package-windows.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'addm-release')
+          $output = Join-Path $env:RUNNER_TEMP 'addm-release'
+          ./scripts/package-windows.ps1 -OutputDirectory $output
+          ./scripts/package-installer.ps1 -ApplicationPath (Join-Path $output 'AD-DM.exe') -Version ($env:GITHUB_REF_NAME.Substring(1)) -OutputDirectory $output -VerifyInstall
       - name: Publish verified update assets
         if: steps.release.outputs.exists == 'false'
         shell: pwsh
         run: |
           $output = Join-Path $env:RUNNER_TEMP 'addm-release'
-          gh release create $env:GITHUB_REF_NAME (Join-Path $output 'AD-DM.exe') --verify-tag --repo $env:GITHUB_REPOSITORY --title "AD-DM $env:GITHUB_REF_NAME" --generate-notes --latest
+          $setup = Join-Path $output "AD-DM-Setup-$($env:GITHUB_REF_NAME).exe"
+          gh release create $env:GITHUB_REF_NAME (Join-Path $output 'AD-DM.exe') $setup --verify-tag --repo $env:GITHUB_REPOSITORY --title "AD-DM $env:GITHUB_REF_NAME" --generate-notes --latest
           if ($LASTEXITCODE -ne 0) { throw 'GitHub release failed' }
+
+  add-installer:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the installer for the released executable
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a stable version tag' }
+          $metadata = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw 'Release not found' }
+          $release = $metadata | ConvertFrom-Json
+          if ($release.draft -or $release.prerelease) { throw 'Expected a stable public release' }
+          $setupName = "AD-DM-Setup-$($env:RELEASE_TAG).exe"
+          if ($release.assets | Where-Object name -eq $setupName) { exit 0 }
+          $asset = $release.assets | Where-Object name -eq 'AD-DM.exe'
+          if ($asset.digest -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Missing verified app executable' }
+          $output = Join-Path $env:RUNNER_TEMP 'addm-existing-release'
+          gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern 'AD-DM.exe' --dir $output
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the released app' }
+          $application = Join-Path $output 'AD-DM.exe'
+          if ((Get-FileHash -LiteralPath $application).Hash -ne $asset.digest.Substring(7)) { throw 'Released executable digest mismatch' }
+          ./scripts/package-installer.ps1 -ApplicationPath $application -Version ($env:RELEASE_TAG.Substring(1)) -OutputDirectory $output -VerifyInstall
+          gh release upload $env:RELEASE_TAG (Join-Path $output $setupName) --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw 'Installer upload failed' }

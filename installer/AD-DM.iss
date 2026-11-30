@@ -1,6 +1,9 @@
 #ifndef AppRelease
   #define AppRelease "4.0.2"
 #endif
+#ifndef AppExe
+  #define AppExe "..\fastdm-rs\target\release\ad-dm.exe"
+#endif
 
 [Setup]
 AppId={{8D6B4F7A-9C3E-4E6D-B1A8-ADDM30000001}
@@ -44,7 +47,7 @@ Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "..\fastdm-rs\target\release\ad-dm.exe"; DestDir: "{app}"; DestName: "AD-DM.exe"; Flags: ignoreversion
+Source: "{#AppExe}"; DestDir: "{app}"; DestName: "AD-DM.exe"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\AD-DM"; Filename: "{app}\AD-DM.exe"

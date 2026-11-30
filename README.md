@@ -24,9 +24,9 @@ Fast, native Windows download manager by **DR.AD (AD Studio) — AboElsid**, bui
 
 In AD-DM, open **More → About & updates**. The app checks GitHub for a stable x64 release on startup. Choose **Download update**, then **Restart and update** after active transfers finish or are paused. The updater verifies the published SHA-256 and replaces the AD-DM executable. Settings, download history and partial downloads stay in your profile.
 
-For a first installation, download AD-DM.exe from [Releases](https://github.com/AboElsid/AD-DM/releases) and run it from a writable folder. Release builds contain the Windows media tools and the browser extension. AD-DM uses compatible tools available on PATH first. When needed, it prepares the bundled tools inside the Windows user data folder. The browser still requires loading the extension and granting its permissions from the browser setup screen.
+For a first installation, run AD-DM-Setup from [Releases](https://github.com/AboElsid/AD-DM/releases). Choose Arabic or English and install it for your Windows account. The standalone AD-DM.exe also runs from a writable folder. Release builds contain the Windows media tools and the browser extension. AD-DM uses compatible tools available on PATH first. When needed, it prepares the bundled tools inside the Windows user data folder. The browser still requires loading the extension and granting its permissions from the browser setup screen.
 
-To publish a new stable build, update the version in fastdm-rs/Cargo.toml and regenerate Cargo.lock, commit, and push a matching vX.Y.Z tag. The release workflow builds and attaches the same standalone AD-DM.exe for downloads and in-app updates.
+To publish a new stable build, update the version in fastdm-rs/Cargo.toml and regenerate Cargo.lock, commit, and push a matching vX.Y.Z tag. The release workflow publishes the installer and the standalone AD-DM.exe used for in-app updates.
 
 ## Build from Source
 Anyone can verify and compile the exact binary from source:
