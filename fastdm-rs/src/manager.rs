@@ -15,6 +15,7 @@ use crate::categories::Category;
 use crate::config::{is_media_url, url_filename, DIRECT_EXTENSIONS};
 use crate::engines::{direct::run_direct, media::run_media};
 use crate::models::{AppSettings, DownloadRequest, DownloadTask, StateResponse};
+use crate::scheduler::{QueueScheduler, SCHEDULE_WAIT};
 
 pub(crate) fn app_config_dir() -> PathBuf {
     if let Some(path) = std::env::var_os("AD_DM_DATA_DIR").filter(|value| !value.is_empty()) {
@@ -38,6 +39,7 @@ pub struct DownloadManager {
     tasks: Mutex<Vec<DownloadTask>>,
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pause_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    scheduler: Mutex<QueueScheduler>,
     live_ext: Mutex<Option<(String, String)>>,
     #[cfg(windows)]
     completion: Mutex<QueueCompletion>,
@@ -67,6 +69,7 @@ impl DownloadManager {
             tasks: Mutex::new(loaded_tasks),
             cancels: Mutex::new(HashMap::new()),
             pause_flags: Mutex::new(HashMap::new()),
+            scheduler: Mutex::new(QueueScheduler::default()),
             live_ext: Mutex::new(None),
             #[cfg(windows)]
             completion: Mutex::new(QueueCompletion::default()),
@@ -162,6 +165,12 @@ impl DownloadManager {
             if let Some(t) = tasks.iter_mut().find(|t| t.id == id) {
                 let prev = t.state.clone();
                 f(t);
+                if prev == "running" && t.state == "paused" && t.status.starts_with("Paused")
+                    && self.scheduler.lock().unwrap().held.remove(id)
+                {
+                    t.state = "queued".into();
+                    t.status = SCHEDULE_WAIT.into();
+                }
                 if t.state != prev {
                     #[cfg(windows)]
                     self.completion.lock().unwrap().record_transition(t, &prev);
@@ -196,16 +205,16 @@ impl DownloadManager {
 
     pub fn pause_task(&self, id: &str) {
         let _dispatch = self.dispatch_lock.lock().unwrap();
+        self.scheduler.lock().unwrap().held.remove(id);
         if let Some(flag) = self.pause_flags.lock().unwrap().get(id) {
             flag.store(true, Ordering::Relaxed);
-        } else {
-            self.update_task(id, |task| {
-                if task.state == "queued" {
-                    task.state = "paused".into();
-                    task.status = "Paused".into();
-                }
-            });
         }
+        self.update_task(id, |task| {
+            if task.state == "queued" {
+                task.state = "paused".into();
+                task.status = "Paused".into();
+            }
+        });
     }
 
     pub fn set_task_speed_limit(&self, id: &str, limit_kib: u32) {
@@ -215,16 +224,16 @@ impl DownloadManager {
 
     pub fn cancel_task(&self, id: &str) {
         let _dispatch = self.dispatch_lock.lock().unwrap();
+        self.scheduler.lock().unwrap().held.remove(id);
         if let Some(flag) = self.cancels.lock().unwrap().get(id) {
             flag.store(true, Ordering::Relaxed);
-        } else {
-            self.update_task(id, |task| {
-                if task.state == "queued" {
-                    task.state = "error".into();
-                    task.status = "Cancelled".into();
-                }
-            });
         }
+        self.update_task(id, |task| {
+            if task.state == "queued" {
+                task.state = "error".into();
+                task.status = "Cancelled".into();
+            }
+        });
     }
 
     pub fn remove_task(&self, id: &str) {
@@ -369,29 +378,61 @@ impl DownloadManager {
         let settings = self.get_settings();
         let max_concurrent = settings.max_concurrent.clamp(1, 8);
         let slots = max_concurrent.saturating_sub(active.len());
-        let ready: Vec<_> = self.tasks.lock().unwrap().iter_mut()
+        let mut tasks = self.tasks.lock().unwrap();
+        let has_queued = tasks.iter().any(|task| task.state == "queued");
+        let mut scheduler = self.scheduler.lock().unwrap();
+        scheduler.update(settings.schedule, has_queued || !active.is_empty());
+        if !scheduler.open && settings.schedule.stop_minute.is_some() {
+            let pauses = self.pause_flags.lock().unwrap();
+            for task in tasks.iter().filter(|task| task.state == "running") {
+                if let Some(flag) = pauses.get(&task.id) {
+                    if !flag.load(Ordering::Relaxed) {
+                        scheduler.held.insert(task.id.clone());
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+        let open = scheduler.open;
+        drop(scheduler);
+        let mut status_changed = false;
+        for task in tasks.iter_mut().filter(|task| task.state == "queued") {
+            if !open && task.status != SCHEDULE_WAIT {
+                task.status = SCHEDULE_WAIT.into();
+                status_changed = true;
+            } else if open && task.status == SCHEDULE_WAIT {
+                task.status = "Queued".into();
+                status_changed = true;
+            }
+        }
+        let ready: Vec<_> = tasks.iter_mut()
             .filter(|task| task.state == "queued" && !active.contains_key(&task.id))
-            .take(slots)
+            .take(if open { slots } else { 0 })
             .map(|task| {
                 task.state = "running".into();
                 task.status = "Starting...".into();
                 task.clone()
             })
             .collect();
+        drop(tasks);
         #[cfg(windows)]
-        if active.is_empty() && ready.is_empty()
+        if active.is_empty() && !has_queued
             && self.completion.lock().unwrap().finish(settings.after_completion)
         {
             self.request_window();
         }
         drop(active);
-        if !ready.is_empty() {
+        if status_changed || !ready.is_empty() {
             self.persist_tasks();
         }
         for task in ready {
             let rate = settings.task_rate_limit(task.speed_limit_kib);
             self.spawn_worker(task, rate);
         }
+    }
+
+    pub fn schedule_open(&self) -> bool {
+        self.scheduler.lock().unwrap().open
     }
 
     #[cfg(windows)]
@@ -449,6 +490,7 @@ impl DownloadManager {
                 let _dispatch = mgr.dispatch_lock.lock().unwrap();
                 mgr.cancels.lock().unwrap().remove(&id);
                 mgr.pause_flags.lock().unwrap().remove(&id);
+                mgr.scheduler.lock().unwrap().held.remove(&id);
             }
             mgr.dispatch();
         });

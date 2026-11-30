@@ -88,7 +88,11 @@ pub async fn run_direct(
             });
         }
 
-        let resp = match req.send().await {
+        let response = tokio::select! {
+            response = req.send() => response,
+            () = super::wait_for_interrupt(&cancel, &pause) => continue,
+        };
+        let resp = match response {
             Ok(r) if matches!(r.status(), reqwest::StatusCode::OK | reqwest::StatusCode::PARTIAL_CONTENT) => r,
             Ok(r) if r.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE => {
                 manager.update_task(&task_id, |t| {
@@ -175,7 +179,10 @@ pub async fn run_direct(
         let mut stream_broken = false;
 
         loop {
-            let chunk = stream.next().await;
+            let chunk = tokio::select! {
+                chunk = stream.next() => chunk,
+                () = super::wait_for_interrupt(&cancel, &pause) => None,
+            };
             if let (Some(Ok(bytes)), Some(rate)) = (&chunk, rate) {
                 let deadline = tokio::time::Instant::now() + transfer_time(bytes.len(), rate);
                 while !cancel.load(Ordering::Relaxed) && !pause.load(Ordering::Relaxed) {

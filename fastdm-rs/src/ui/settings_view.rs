@@ -312,6 +312,9 @@ pub fn render_settings_view(
 
         ui.add_space(18.0);
 
+        changed |= schedule_settings(ui, p, lang, &mut settings.schedule);
+        ui.add_space(18.0);
+
         // ───────────── Browser & automation ─────────────
         group(ui, p, Icon::Globe, &tr(lang, "Browser & automation", "المتصفح والأتمتة"), |ui| {
             row(
@@ -414,6 +417,83 @@ pub fn render_settings_view(
         let t = ui.input(|i| i.time);
         ui.data_mut(|d| d.insert_temp(saved_id, t));
         ui.ctx().request_repaint();
+    }
+}
+
+fn schedule_settings(
+    ui: &mut egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    schedule: &mut crate::scheduler::QueueSchedule,
+) -> bool {
+    let before = *schedule;
+    group(ui, p, Icon::Clock, &tr(lang, "Queue schedule", "جدول التحميل"), |ui| {
+        row(
+            ui, p, &tr(lang, "Run on a schedule", "التشغيل وفق جدول"),
+            &tr(lang, "Times use your computer’s local clock.", "تتبع المواعيد الساعة المحلية لجهازك."),
+            !schedule.enabled, |ui| { toggle(ui, p, &mut schedule.enabled); },
+        );
+        if !schedule.enabled {
+            return;
+        }
+
+        row(ui, p, &tr(lang, "Start time", "وقت البدء"), "", false, |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                time_control(ui, lang, &mut schedule.start_minute);
+            });
+        });
+        row(
+            ui, p, &tr(lang, "Set a stop time", "تحديد وقت الإيقاف"),
+            &tr(lang, "Unfinished downloads resume in the next window.", "تُستأنف التحميلات غير المكتملة في الفترة التالية."),
+            false, |ui| {
+                let mut has_stop = schedule.stop_minute.is_some();
+                if toggle(ui, p, &mut has_stop) {
+                    schedule.stop_minute = has_stop.then(|| (schedule.start_minute + 60) % 1440);
+                }
+                if let Some(stop) = &mut schedule.stop_minute {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        time_control(ui, lang, stop);
+                    });
+                }
+            },
+        );
+        let hint = if schedule.valid() {
+            tr(lang, "Overnight windows follow the day they start.", "تتبع الفترات الممتدة بعد منتصف الليل يوم بدئها.")
+        } else {
+            tr(lang, "Select a day and use different start and stop times.", "اختر يوماً واجعل وقت البدء مختلفاً عن وقت الإيقاف.")
+        };
+        row(ui, p, &tr(lang, "Start on", "أيام البدء"), &hint, true, |ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(252.0, 0.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (day, (en, ar)) in schedule.weekdays.iter_mut().zip([
+                            ("Mon", "الاثنين"), ("Tue", "الثلاثاء"), ("Wed", "الأربعاء"),
+                            ("Thu", "الخميس"), ("Fri", "الجمعة"), ("Sat", "السبت"), ("Sun", "الأحد"),
+                        ]) {
+                            ui.checkbox(day, tr(lang, en, ar));
+                        }
+                    });
+                },
+            );
+        });
+    });
+    *schedule != before
+}
+
+fn time_control(ui: &mut egui::Ui, lang: AppLanguage, minute_of_day: &mut u16) {
+    let mut hour = (*minute_of_day / 60).min(23);
+    let mut minute = *minute_of_day % 60;
+    let hour_changed = ui
+        .add(egui::DragValue::new(&mut hour).range(0..=23).custom_formatter(|n, _| format!("{n:02.0}")))
+        .on_hover_text(tr(lang, "Hour (24-hour clock)", "الساعة بنظام 24 ساعة"))
+        .changed();
+    ui.label(tr(lang, ":", ":"));
+    let minute_changed = ui
+        .add(egui::DragValue::new(&mut minute).range(0..=59).custom_formatter(|n, _| format!("{n:02.0}")))
+        .on_hover_text(tr(lang, "Minute", "الدقيقة"))
+        .changed();
+    if hour_changed || minute_changed {
+        *minute_of_day = hour * 60 + minute;
     }
 }
 

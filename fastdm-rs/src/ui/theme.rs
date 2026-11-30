@@ -291,6 +291,7 @@ pub enum Icon {
     Audio,
     File,
     Pause,
+    Clock,
     Plus,
 }
 
@@ -325,6 +326,11 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: egui::Pos2, r: f32, co
             painter.circle_stroke(c, r, st);
             painter.line_segment([pt(0.0, -0.05), pt(0.0, 0.5)], st);
             painter.circle_filled(pt(0.0, -0.42), (r * 0.11).max(1.1_f32), color);
+        }
+        Icon::Clock => {
+            painter.circle_stroke(c, r, st);
+            painter.line_segment([pt(0.0, -0.55), c], st);
+            painter.line_segment([c, pt(0.4, 0.2)], st);
         }
         Icon::Folder => {
             painter.add(egui::Shape::closed_line(

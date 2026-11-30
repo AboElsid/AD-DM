@@ -122,6 +122,10 @@ pub async fn run_media(
         }
     };
 
+    // yt-dlp can leave an FFmpeg child running when the queue reaches a stop time.
+    #[cfg(windows)]
+    let process_tree = super::windows_job::kill_tree_on_drop(&child).ok();
+
     let errors = child.stderr.take().map(|stderr| tokio::spawn(async move {
         let mut reader = BufReader::new(stderr).lines();
         let mut last_error = String::new();
@@ -136,21 +140,8 @@ pub async fn run_media(
     if let Some(stdout) = child.stdout.take() {
         let mut reader = BufReader::new(stdout).lines();
         loop {
-            if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill().await;
-                manager.update_task(&task_id, |t| {
-                    t.state = "error".into();
-                    t.status = "Cancelled".into();
-                });
-                return;
-            }
-            if pause.load(Ordering::Relaxed) {
-                let _ = child.kill().await;
-                manager.update_task(&task_id, |t| {
-                    t.state = "paused".into();
-                    t.status = "Paused — click Resume to continue".into();
-                });
-                return;
+            if cancel.load(Ordering::Relaxed) || pause.load(Ordering::Relaxed) {
+                break;
             }
             let line = match tokio::time::timeout(
                 std::time::Duration::from_millis(250),
@@ -204,7 +195,29 @@ pub async fn run_media(
         }
     }
 
-    match child.wait().await {
+    let result = tokio::select! {
+        biased;
+        () = super::wait_for_interrupt(&cancel, &pause) => {
+            #[cfg(windows)]
+            drop(process_tree);
+            let _ = child.kill().await;
+            manager.update_task(&task_id, |task| {
+                if cancel.load(Ordering::Relaxed) {
+                    task.state = "error".into();
+                    task.status = "Cancelled".into();
+                } else {
+                    task.state = "paused".into();
+                    task.status = "Paused — click Resume to continue".into();
+                }
+            });
+            return;
+        }
+        result = child.wait() => result,
+    };
+    #[cfg(windows)]
+    drop(process_tree);
+
+    match result {
         Ok(status) if status.success() => {
             manager.update_task(&task_id, |t| {
                 t.state = "done".into();
@@ -218,16 +231,14 @@ pub async fn run_media(
             } else {
                 String::new()
             };
-            if !cancel.load(Ordering::Relaxed) && !pause.load(Ordering::Relaxed) {
-                manager.update_task(&task_id, |t| {
-                    t.state = "paused".into();
-                    t.status = if error.is_empty() {
-                        "Interrupted — click Resume to continue".into()
-                    } else {
-                        error
-                    };
-                });
-            }
+            manager.update_task(&task_id, |t| {
+                t.state = "paused".into();
+                t.status = if error.is_empty() {
+                    "Interrupted — click Resume to continue".into()
+                } else {
+                    error
+                };
+            });
         }
     }
 }

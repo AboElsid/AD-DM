@@ -165,7 +165,10 @@ impl eframe::App for AdDmApp {
         let speed: u64 = state.tasks.iter().filter_map(|t| t.speed_bytes_per_sec).sum();
         let speed_text = if speed > 0 { format!("{}/s", format_bytes(speed)) } else { "—".into() };
 
-        render_titlebar(ctx, p, overall, &speed_text);
+        render_titlebar(
+            ctx, p, overall, &speed_text, self.settings.language,
+            self.settings.schedule.enabled.then(|| self.manager.schedule_open()),
+        );
 
         let mut open_dir = false;
         render_rail(ctx, p, self.settings.language, &mut self.active_tab, active_cnt, &mut open_dir);

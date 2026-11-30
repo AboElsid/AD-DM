@@ -178,6 +178,9 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
         return raw.to_string();
     }
     let low = raw.to_lowercase();
+    if raw == crate::scheduler::SCHEDULE_WAIT {
+        return tr(lang, crate::scheduler::SCHEDULE_WAIT, "في انتظار الموعد المجدول");
+    }
     if low.starts_with("failed to launch yt-dlp") && low.contains("program not found") {
         return shape_arabic("أداة تحميل الميديا yt-dlp غير موجودة.");
     }

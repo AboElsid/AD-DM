@@ -1,10 +1,19 @@
 use eframe::egui::{self, Color32, FontId, Margin, RichText, Stroke, Vec2};
 
-use crate::ui::theme::{gradient_rect, paint_logo, with_alpha, Palette};
+use crate::models::AppLanguage;
+use crate::ui::arabic::tr;
+use crate::ui::theme::{gradient_rect, paint_icon, paint_logo, with_alpha, Icon, Palette};
 
 /// Slim custom title bar: brand on the left, window controls on the right,
 /// and a thin gradient line that fills as downloads progress.
-pub fn render_titlebar(ctx: &egui::Context, p: Palette, overall: f32, speed_text: &str) {
+pub fn render_titlebar(
+    ctx: &egui::Context,
+    p: Palette,
+    overall: f32,
+    speed_text: &str,
+    lang: AppLanguage,
+    schedule: Option<bool>,
+) {
     egui::TopBottomPanel::top("addm_titlebar")
         .exact_height(40.0)
         .frame(egui::Frame::none().fill(p.sidebar).inner_margin(Margin::same(0.0)))
@@ -40,6 +49,17 @@ pub fn render_titlebar(ctx: &egui::Context, p: Palette, overall: f32, speed_text
                         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                     }
                     ui.add_space(14.0);
+                    if let Some(open) = schedule {
+                        let (rect, response) = ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::hover());
+                        paint_icon(ui.painter(), Icon::Clock, rect.center(), 7.0, if open { p.accent } else { p.muted });
+                        let hint = if open {
+                            tr(lang, "Scheduled queue can run now", "يمكن تشغيل قائمة التحميل المجدولة الآن")
+                        } else {
+                            tr(lang, "Waiting for schedule", "في انتظار الموعد المجدول")
+                        };
+                        response.on_hover_text(hint);
+                        ui.add_space(8.0);
+                    }
                     if overall > 0.0 {
                         ui.label(
                             RichText::new(format!("{}  ·  {:.0}%", speed_text, overall.clamp(0.0, 1.0) * 100.0))

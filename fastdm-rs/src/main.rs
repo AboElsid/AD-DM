@@ -11,6 +11,7 @@ mod models;
 #[cfg(windows)]
 mod notifications;
 mod server;
+mod scheduler;
 mod queue_store;
 mod ui;
 #[cfg(windows)]
@@ -199,6 +200,15 @@ fn main() {
     }
 
     let router = build_router(Arc::clone(&manager));
+    let scheduled_manager = Arc::clone(&manager);
+    rt.spawn(async move {
+        let mut clock = tokio::time::interval(std::time::Duration::from_secs(1));
+        clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            clock.tick().await;
+            scheduled_manager.dispatch();
+        }
+    });
 
     rt.spawn(async move {
         if let Ok(listener) = tokio::net::TcpListener::from_std(listener) {
