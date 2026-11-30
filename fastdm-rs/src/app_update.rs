@@ -1,6 +1,6 @@
 use std::{
     ffi::OsStr,
-    io::Read,
+    io::{Cursor, Read},
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
@@ -45,9 +45,21 @@ pub enum Status {
 #[derive(Clone)]
 pub struct Offer {
     pub version: String,
+    full: Download,
+    delta: Option<Delta>,
+}
+
+#[derive(Clone)]
+struct Download {
     url: String,
     size: u64,
     digest: String,
+}
+
+#[derive(Clone)]
+struct Delta {
+    download: Download,
+    source_digest: String,
 }
 
 pub struct Prepared {
@@ -110,7 +122,10 @@ impl Updater {
         let offer = offer.clone();
         *state = Status::Downloading {
             received: 0,
-            total: offer.size,
+            total: offer
+                .delta
+                .as_ref()
+                .map_or(offer.full.size, |delta| delta.download.size),
         };
         drop(state);
         let updater = self.clone();
@@ -176,6 +191,23 @@ struct Asset {
     digest: Option<String>,
 }
 
+impl Asset {
+    fn download(&self, base: &str) -> Option<Download> {
+        let digest = self.digest.as_deref()?.strip_prefix("sha256:")?;
+        let url = format!("{base}/{}", self.name);
+        (self.browser_download_url == url && (1..=LIMIT).contains(&self.size) && is_sha256(digest))
+            .then(|| Download {
+                url,
+                size: self.size,
+                digest: digest.to_owned(),
+            })
+    }
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 fn version(tag: &str) -> Option<[u32; 3]> {
     let mut fields = tag.strip_prefix('v').unwrap_or(tag).split('.');
     let number = [
@@ -191,28 +223,31 @@ fn offer(release: GithubRelease, current: [u32; 3]) -> Result<Option<Offer>> {
     if release.draft || release.prerelease || latest <= current {
         return Ok(None);
     }
-    let url = format!(
-        "{RELEASES}/download/v{}.{}.{}/{ASSET}",
+    let base = format!(
+        "{RELEASES}/download/v{}.{}.{}",
         latest[0], latest[1], latest[2]
     );
-    let asset = release
+    let full = release
         .assets
-        .into_iter()
-        .find(|asset| asset.name == ASSET && asset.browser_download_url == url)
-        .context("The Windows release is missing its update asset")?;
-    let digest = asset
-        .digest
-        .as_deref()
-        .and_then(|digest| digest.strip_prefix("sha256:"))
-        .filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .context("The release SHA-256 is missing")?
-        .to_owned();
-    ensure!((1..=LIMIT).contains(&asset.size), "Unexpected update size");
+        .iter()
+        .find(|asset| asset.name == ASSET)
+        .and_then(|asset| asset.download(&base))
+        .context("The Windows release is missing a verified update asset")?;
+    let prefix = format!("AD-DM-from-v{}.{}.{}-", current[0], current[1], current[2]);
+    let delta = release.assets.iter().find_map(|asset| {
+        let source_digest = asset.name.strip_prefix(&prefix)?.strip_suffix(".bsdiff")?;
+        if !is_sha256(source_digest) || asset.size >= full.size {
+            return None;
+        }
+        Some(Delta {
+            download: asset.download(&base)?,
+            source_digest: source_digest.to_owned(),
+        })
+    });
     Ok(Some(Offer {
         version: release.tag_name,
-        url,
-        size: asset.size,
-        digest,
+        full,
+        delta,
     }))
 }
 
@@ -270,7 +305,7 @@ async fn prepare(offer: Offer, progress: impl Fn(u64, u64)) -> Result<Prepared> 
     );
     let directory = destination.parent().context("Could not locate AD-DM")?;
     // The staged update must be beside the installed executable to replace it atomically.
-    let mut response = client()?.get(&offer.url).send().await?.error_for_status()?;
+    let client = client()?;
     let stage_path = directory.join(format!(".ad-dm-{}.update.exe", Uuid::new_v4()));
     let mut file = tokio::fs::OpenOptions::new()
         .create_new(true)
@@ -280,24 +315,11 @@ async fn prepare(offer: Offer, progress: impl Fn(u64, u64)) -> Result<Prepared> 
     let prepared = Prepared {
         path: stage_path,
         destination,
-        digest: offer.digest,
+        digest: offer.full.digest.clone(),
         handed_off: AtomicBool::new(false),
     };
-    let mut sha = Sha256::new();
-    let mut received = 0;
     let result = async {
-        while let Some(chunk) = response.chunk().await? {
-            received += chunk.len() as u64;
-            ensure!(received <= offer.size, "Unexpected update size");
-            file.write_all(&chunk).await?;
-            sha.update(&chunk);
-            progress(received, offer.size);
-        }
-        ensure!(received == offer.size, "Incomplete update");
-        ensure!(
-            format!("{:x}", sha.finalize()).eq_ignore_ascii_case(&prepared.digest),
-            "AD-DM release SHA-256 does not match"
-        );
+        prepare_payload(&client, &prepared.destination, &offer, &mut file, &progress).await?;
         file.sync_all().await?;
         Ok::<_, anyhow::Error>(())
     }
@@ -305,6 +327,85 @@ async fn prepare(offer: Offer, progress: impl Fn(u64, u64)) -> Result<Prepared> 
     drop(file);
     result?;
     Ok(prepared)
+}
+
+async fn prepare_payload(
+    client: &reqwest::Client,
+    source: &Path,
+    offer: &Offer,
+    mut output: impl tokio::io::AsyncWrite + Unpin,
+    progress: &impl Fn(u64, u64),
+) -> Result<()> {
+    if let Some(delta) = &offer.delta {
+        match prepare_delta(client, source, delta, &offer.full, progress).await {
+            Ok(executable) => return Ok(output.write_all(&executable).await?),
+            Err(error) => eprintln!("AD-DM delta update: {error:#}"),
+        }
+    }
+    download(client, &offer.full, output, progress).await
+}
+
+async fn prepare_delta(
+    client: &reqwest::Client,
+    source: &Path,
+    delta: &Delta,
+    full: &Download,
+    progress: &impl Fn(u64, u64),
+) -> Result<Vec<u8>> {
+    let source_path = source.to_owned();
+    let source_digest = delta.source_digest.clone();
+    let source = tokio::task::spawn_blocking(move || {
+        let file = std::fs::File::open(source_path)?;
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= LIMIT, "Unexpected source size");
+        verify_hash(bytes.as_slice(), &source_digest)?;
+        Ok::<_, anyhow::Error>(bytes)
+    })
+    .await??;
+
+    let mut patch = Vec::with_capacity(delta.download.size as usize);
+    download(client, &delta.download, &mut patch, progress).await?;
+    let full = full.clone();
+    tokio::task::spawn_blocking(move || apply_delta(&source, &patch, &full)).await?
+}
+
+fn apply_delta(source: &[u8], patch: &[u8], full: &Download) -> Result<Vec<u8>> {
+    let patcher = qbsdiff::Bspatch::new(patch)?;
+    ensure!(
+        patcher.hint_target_size() == full.size,
+        "Unexpected patched update size"
+    );
+    let mut executable = vec![0; full.size as usize];
+    let written = patcher.apply(source, Cursor::new(executable.as_mut_slice()))?;
+    ensure!(written == full.size, "Incomplete patched update");
+    verify_hash(executable.as_slice(), &full.digest)?;
+    Ok(executable)
+}
+
+async fn download(
+    client: &reqwest::Client,
+    asset: &Download,
+    mut output: impl tokio::io::AsyncWrite + Unpin,
+    progress: &impl Fn(u64, u64),
+) -> Result<()> {
+    progress(0, asset.size);
+    let mut response = client.get(&asset.url).send().await?.error_for_status()?;
+    let mut sha = Sha256::new();
+    let mut received = 0;
+    while let Some(chunk) = response.chunk().await? {
+        received += chunk.len() as u64;
+        ensure!(received <= asset.size, "Unexpected update size");
+        output.write_all(&chunk).await?;
+        sha.update(&chunk);
+        progress(received, asset.size);
+    }
+    ensure!(received == asset.size, "Incomplete update");
+    ensure!(
+        format!("{:x}", sha.finalize()).eq_ignore_ascii_case(&asset.digest),
+        "AD-DM release asset SHA-256 does not match"
+    );
+    Ok(())
 }
 
 fn is_stage(path: &Path) -> bool {
@@ -467,5 +568,83 @@ mod tests {
         let mut foreign = release();
         foreign.assets[0].browser_download_url = "https://example.com/AD-DM.exe".into();
         assert!(offer(foreign, [4, 0, 9]).is_err());
+    }
+
+    #[test]
+    fn selects_only_a_smaller_verified_delta_for_the_installed_version() {
+        let name = format!("AD-DM-from-v4.0.9-{}.bsdiff", "b".repeat(64));
+        let mut candidate = release();
+        candidate.assets.push(Asset {
+            browser_download_url: format!("{RELEASES}/download/v4.0.10/{name}"),
+            name,
+            size: 256,
+            digest: Some(format!("sha256:{}", "c".repeat(64))),
+        });
+        let selected = offer(candidate, [4, 0, 9]).unwrap().unwrap().delta.unwrap();
+        assert_eq!(selected.source_digest, "b".repeat(64));
+        assert_eq!(selected.download.size, 256);
+
+        let mut invalid = release();
+        invalid.assets.push(Asset {
+            name: format!("AD-DM-from-v4.0.9-{}.bsdiff", "b".repeat(64)),
+            browser_download_url: "https://example.com/delta.bsdiff".into(),
+            size: 256,
+            digest: Some(format!("sha256:{}", "c".repeat(64))),
+        });
+        assert!(offer(invalid, [4, 0, 9]).unwrap().unwrap().delta.is_none());
+    }
+
+    #[tokio::test]
+    async fn prepares_delta_and_falls_back_when_verification_fails() {
+        use axum::{routing::get, Router};
+
+        let source = vec![b'a'; 4096];
+        let mut target = source.clone();
+        target[512..516].copy_from_slice(b"ADDM");
+        let mut patch = Vec::new();
+        qbsdiff::Bsdiff::new(&source, &target)
+            .compare(&mut patch)
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let patch_digest = format!("{:x}", Sha256::digest(&patch));
+        let patch_size = patch.len() as u64;
+        let full = target.clone();
+        let router = Router::new()
+            .route("/delta", get(move || async { patch }))
+            .route("/full", get(move || async { full }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let source_path = std::env::temp_dir().join(format!("ad-dm-delta-{}", Uuid::new_v4()));
+        tokio::fs::write(&source_path, &source).await.unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut offer = Offer {
+            version: "v4.0.10".into(),
+            full: Download {
+                url: format!("{base}/missing"),
+                size: target.len() as u64,
+                digest: format!("{:x}", Sha256::digest(&target)),
+            },
+            delta: Some(Delta {
+                download: Download {
+                    url: format!("{base}/delta"),
+                    size: patch_size,
+                    digest: patch_digest,
+                },
+                source_digest: format!("{:x}", Sha256::digest(&source)),
+            }),
+        };
+        let mut rebuilt = Vec::new();
+        let differential =
+            prepare_payload(&client, &source_path, &offer, &mut rebuilt, &|_, _| {}).await;
+        offer.full.url = format!("{base}/full");
+        offer.delta.as_mut().unwrap().download.digest = "0".repeat(64);
+        let mut fallback = Vec::new();
+        let full = prepare_payload(&client, &source_path, &offer, &mut fallback, &|_, _| {}).await;
+        tokio::fs::remove_file(source_path).await.unwrap();
+        server.abort();
+        differential.unwrap();
+        full.unwrap();
+        assert_eq!(rebuilt, target);
+        assert_eq!(fallback, target);
     }
 }

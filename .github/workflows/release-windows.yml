@@ -41,13 +41,21 @@ jobs:
           $output = Join-Path $env:RUNNER_TEMP 'addm-release'
           ./scripts/package-windows.ps1 -OutputDirectory $output
           ./scripts/package-installer.ps1 -ApplicationPath (Join-Path $output 'AD-DM.exe') -Version ($env:GITHUB_REF_NAME.Substring(1)) -OutputDirectory $output -VerifyInstall
+      - name: Generate and verify update deltas
+        if: steps.release.outputs.exists == 'false'
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'addm-release'
+          ./scripts/package-update-deltas.ps1 -Repository $env:GITHUB_REPOSITORY -TargetTag $env:GITHUB_REF_NAME -OutputDirectory $output
       - name: Publish verified update assets
         if: steps.release.outputs.exists == 'false'
         shell: pwsh
         run: |
           $output = Join-Path $env:RUNNER_TEMP 'addm-release'
           $setup = Join-Path $output "AD-DM-Setup-$($env:GITHUB_REF_NAME).exe"
-          gh release create $env:GITHUB_REF_NAME (Join-Path $output 'AD-DM.exe') $setup --verify-tag --repo $env:GITHUB_REPOSITORY --title "AD-DM $env:GITHUB_REF_NAME" --generate-notes --latest
+          $assets = @((Join-Path $output 'AD-DM.exe'), $setup)
+          $assets += @(Get-ChildItem -LiteralPath $output -Filter 'AD-DM-from-v*.bsdiff' -File | Select-Object -ExpandProperty FullName)
+          gh release create $env:GITHUB_REF_NAME @assets --verify-tag --repo $env:GITHUB_REPOSITORY --title "AD-DM $env:GITHUB_REF_NAME" --generate-notes --latest
           if ($LASTEXITCODE -ne 0) { throw 'GitHub release failed' }
 
   add-installer:

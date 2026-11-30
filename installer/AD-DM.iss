@@ -1,5 +1,5 @@
 #ifndef AppRelease
-  #define AppRelease "4.0.2"
+  #define AppRelease "4.0.3"
 #endif
 #ifndef AppExe
   #define AppExe "..\fastdm-rs\target\release\ad-dm.exe"
