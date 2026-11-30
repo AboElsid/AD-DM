@@ -12,6 +12,7 @@ mod manager;
 mod models;
 mod network_settings;
 mod link_refresh;
+mod link_import;
 #[cfg(windows)]
 mod notifications;
 mod server;
@@ -231,13 +232,16 @@ fn main() {
         return;
     }
 
-    let options = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
+    let viewport = ViewportBuilder::default()
             .with_title("AD-DM — Pro Download Manager")
             .with_icon(Arc::new(build_app_icon()))
             .with_decorations(false)
             .with_inner_size([1080.0, 700.0])
-            .with_min_inner_size([840.0, 540.0]),
+            .with_min_inner_size([840.0, 540.0]);
+    #[cfg(windows)]
+    let viewport = viewport.with_drag_and_drop(false);
+    let options = eframe::NativeOptions {
+        viewport,
         ..Default::default()
     };
 

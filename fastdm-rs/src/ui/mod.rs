@@ -2,6 +2,9 @@ pub mod about_view;
 #[cfg(windows)]
 mod completion_ui;
 mod extension_ui;
+mod link_import_ui;
+#[cfg(windows)]
+mod native_drop;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
@@ -50,6 +53,9 @@ pub struct AdDmApp {
     show_ext_wizard: bool,
     ext_copied_flash: Option<Instant>,
     queue_view: QueueView,
+    importer: link_import_ui::LinkImport,
+    #[cfg(windows)]
+    native_drop: Option<native_drop::NativeDrop>,
     #[cfg(windows)]
     tray: Option<tray::BackgroundTray>,
     #[cfg(windows)]
@@ -82,6 +88,9 @@ impl AdDmApp {
             show_ext_wizard: false,
             ext_copied_flash: None,
             queue_view: QueueView::default(),
+            importer: link_import_ui::LinkImport::default(),
+            #[cfg(windows)]
+            native_drop: native_drop::NativeDrop::register(cc),
             #[cfg(windows)]
             tray,
             #[cfg(windows)]
@@ -129,7 +138,23 @@ impl eframe::App for AdDmApp {
         let _ = (show, frame);
         ctx.request_repaint_after(Duration::from_millis(120));
         self.check_clipboard();
-
+        #[cfg(windows)]
+        let dropped = self.native_drop.as_ref().map_or_else(Vec::new, native_drop::NativeDrop::take);
+        #[cfg(not(windows))]
+        let dropped = ctx.input(|input| input.raw.dropped_files.iter().filter_map(|file| {
+            file.path.clone().map(crate::link_import::ImportSource::File).or_else(|| {
+                file.bytes.as_ref().map(|data| crate::link_import::ImportSource::Text(
+                    String::from_utf8_lossy(data).into_owned()))
+            })
+        }).collect::<Vec<_>>());
+        if !dropped.is_empty() {
+            self.active_tab = NavTab::All;
+            self.importer.add(dropped);
+        }
+        if let Some(links) = self.importer.update(ctx, &self.rt_handle) {
+            self.active_tab = NavTab::All;
+            self.composer.open_import(links);
+        }
         let live_ext = self.manager.get_live_extension();
         let ext_connected = live_ext.is_some() || self.ext_report.any_installed();
         let poll_interval = if self.show_ext_wizard {
@@ -189,6 +214,7 @@ impl eframe::App for AdDmApp {
             }))
             .show(ctx, |ui| match self.active_tab {
                 NavTab::All => {
+                    self.importer.status(ui, p, self.settings.language);
                     if !ext_connected
                         && !self.settings.ext_banner_dismissed
                         && self.ext_report.ext_dir.is_some()
@@ -234,6 +260,14 @@ impl eframe::App for AdDmApp {
                 }
             });
 
+        if self.queue_view.take_import_request() {
+            if let Some(files) = rfd::FileDialog::new()
+                .add_filter(crate::ui::arabic::tr(self.settings.language, "Link files", "ملفات الروابط"), &["txt", "csv"])
+                .pick_files()
+            {
+                self.importer.add(files.into_iter().map(crate::link_import::ImportSource::File).collect());
+            }
+        }
         let requests = self.composer.show(ctx, p, self.settings.language);
         if !requests.is_empty() {
             let _guard = self.rt_handle.enter();

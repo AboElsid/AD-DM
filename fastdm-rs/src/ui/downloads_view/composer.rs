@@ -52,6 +52,18 @@ impl ComposerState {
         self.focus_link = true;
     }
 
+    pub(crate) fn open_import(&mut self, links: Vec<String>) {
+        if self.open && !self.input.trim().is_empty() {
+            self.input.push('\n');
+            self.input.push_str(&links.join("\n"));
+        } else {
+            self.input = links.join("\n");
+        }
+        self.batch = true;
+        self.open = true;
+        self.focus_link = true;
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, p: Palette, lang: AppLanguage) -> Vec<DownloadRequest> {
         if !self.open {
             return Vec::new();

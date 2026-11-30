@@ -57,9 +57,14 @@ pub struct QueueView {
     selected: HashSet<String>,
     detail: Option<String>,
     grabber: grabber::SiteGrabber,
+    import_requested: bool,
 }
 
 impl QueueView {
+    pub(crate) fn take_import_request(&mut self) -> bool {
+        std::mem::take(&mut self.import_requested)
+    }
+
     pub fn show_all(&mut self) {
         self.filter = Filter::All;
         self.query.clear();
@@ -139,6 +144,9 @@ pub fn render_downloads_view(
         super::completion_ui::queue_action_picker(ui, lang, manager);
         if ghost_button(ui, p, &tr(lang, "Site grabber", "التقاط روابط الموقع"), Vec2::new(120.0, 32.0), true).clicked() {
             view.grabber.open();
+        }
+        if ghost_button(ui, p, &tr(lang, "Import links", "استيراد الروابط"), Vec2::new(115.0, 32.0), true).clicked() {
+            view.import_requested = true;
         }
     });
     ui.add_space(12.0);
