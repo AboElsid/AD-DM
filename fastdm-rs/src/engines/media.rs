@@ -7,6 +7,7 @@ use std::sync::{
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
+use crate::browser_session::MEDIA_COOKIES_FAILED;
 use crate::config::{ffmpeg_location, ytdlp_path};
 use crate::manager::DownloadManager;
 use crate::models::DownloadTask;
@@ -94,6 +95,12 @@ pub async fn run_media(
 
     if let Some(rate) = rate {
         cmd.args(["--limit-rate", &rate.to_string()]);
+    }
+    let cookie_browser = settings.cookies_from_browser.yt_dlp_name();
+    if let Some(browser) = cookie_browser {
+        cmd.args(["--no-cookies", "--cookies-from-browser", browser]);
+    } else {
+        cmd.arg("--no-cookies-from-browser");
     }
 
     if let Some(ff_dir) = ffmpeg_location() {
@@ -271,7 +278,10 @@ pub async fn run_media(
             };
             manager.update_task(&task_id, |t| {
                 t.state = "paused".into();
-                t.status = if private_proxy {
+                let detail = error.to_ascii_lowercase();
+                t.status = if cookie_browser.is_some() && (detail.contains("cookie") || detail.contains("dpapi")) {
+                    MEDIA_COOKIES_FAILED.into()
+                } else if private_proxy {
                     MEDIA_PROXY_FAILED.into()
                 } else if error.is_empty() {
                     "Interrupted — click Resume to continue".into()

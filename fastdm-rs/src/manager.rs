@@ -12,6 +12,7 @@ use crate::queue_store::QueueStore;
 use crate::{completion::{PowerRequest, QueueCompletion}, models::CompletionAction};
 
 use crate::categories::Category;
+use crate::browser_session::BrowserSession;
 use crate::config::{is_media_url, url_filename, DIRECT_EXTENSIONS};
 use crate::engines::{direct::run_direct, media::run_media};
 use crate::file_integrity::{self, HashStatus};
@@ -44,6 +45,7 @@ pub struct DownloadManager {
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pause_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
     scheduler: Mutex<QueueScheduler>,
+    browser_sessions: Mutex<HashMap<String, BrowserSession>>,
     live_ext: Mutex<Option<(String, String)>>,
     #[cfg(windows)]
     completion: Mutex<QueueCompletion>,
@@ -74,6 +76,7 @@ impl DownloadManager {
             cancels: Mutex::new(HashMap::new()),
             pause_flags: Mutex::new(HashMap::new()),
             scheduler: Mutex::new(QueueScheduler::default()),
+            browser_sessions: Mutex::new(HashMap::new()),
             live_ext: Mutex::new(None),
             #[cfg(windows)]
             completion: Mutex::new(QueueCompletion::default()),
@@ -178,6 +181,9 @@ impl DownloadManager {
                     t.status = SCHEDULE_WAIT.into();
                 }
                 if t.state != prev {
+                    if t.requires_browser_session && (t.state == "done" || t.status == "Cancelled") {
+                        self.browser_sessions.lock().unwrap().remove(id);
+                    }
                     #[cfg(windows)]
                     self.completion.lock().unwrap().record_transition(t, &prev);
                     #[cfg(windows)]
@@ -350,6 +356,7 @@ impl DownloadManager {
             }
             task.id != id
         });
+        self.browser_sessions.lock().unwrap().remove(id);
         self.persist_tasks();
     }
 
@@ -388,12 +395,61 @@ impl DownloadManager {
     }
 
     pub fn clear_finished(&self) {
-        self.tasks.lock().unwrap().retain(|t| matches!(t.state.as_str(), "running" | "paused" | "queued" | "expired"));
+        {
+            let mut tasks = self.tasks.lock().unwrap();
+            tasks.retain(|t| matches!(t.state.as_str(), "running" | "paused" | "queued" | "expired"));
+            self.browser_sessions.lock().unwrap().retain(|id, _| tasks.iter().any(|task| &task.id == id));
+        }
         self.persist_tasks();
     }
 
     pub fn enqueue(self: &Arc<Self>, req: DownloadRequest) -> String {
         self.enqueue_batch(vec![req]).pop().unwrap()
+    }
+
+    pub fn browser_session(&self, id: &str) -> Option<BrowserSession> {
+        self.browser_sessions.lock().unwrap().get(id).cloned()
+    }
+
+    pub fn enqueue_browser_download(self: &Arc<Self>, req: DownloadRequest, session: BrowserSession) -> String {
+        let mut new_task = self.make_task(req, &self.get_settings());
+        new_task.requires_browser_session = true;
+        let dispatch = self.dispatch_lock.lock().unwrap();
+        let id = {
+            let mut tasks = self.tasks.lock().unwrap();
+            let matching = tasks.iter_mut().find(|task| {
+                task.requires_browser_session
+                    && matches!(task.state.as_str(), "running" | "queued" | "paused" | "expired")
+                    && task.extension_origin == new_task.extension_origin
+                    && task.page_url == new_task.page_url
+                    && (task.url == new_task.url
+                        || link_refresh::replacement_url(&task.url, &new_task.url).is_some())
+            });
+            let id = if let Some(task) = matching {
+                if task.state != "running" {
+                    #[cfg(windows)]
+                    let previous = task.state.clone();
+                    task.url = new_task.url;
+                    task.state = "queued".into();
+                    task.status = "Queued".into();
+                    #[cfg(windows)]
+                    self.completion.lock().unwrap().record_transition(task, &previous);
+                }
+                task.id.clone()
+            } else {
+                let id = new_task.id.clone();
+                tasks.push(new_task);
+                id
+            };
+            self.browser_sessions.lock().unwrap().insert(id.clone(), session);
+            id
+        };
+        #[cfg(windows)]
+        { self.completion.lock().unwrap().pending = None; }
+        self.persist_tasks();
+        drop(dispatch);
+        self.dispatch();
+        id
     }
 
     pub fn enqueue_batch(self: &Arc<Self>, requests: Vec<DownloadRequest>) -> Vec<String> {
@@ -482,6 +538,7 @@ impl DownloadManager {
             speed_limit_kib: 0,
             priority: DownloadPriority::default(),
             integrity: Default::default(),
+            requires_browser_session: false,
         }
     }
 

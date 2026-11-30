@@ -10,6 +10,8 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
+
+use crate::browser_session::BrowserDownload;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
 use crate::manager::DownloadManager;
@@ -34,6 +36,7 @@ pub fn build_router(manager: Arc<DownloadManager>) -> Router {
         .route("/api/ext-hello", post(ext_hello))
         .route("/api/state", get(get_state))
         .route("/download", post(enqueue_download))
+        .route("/api/browser-download", post(enqueue_browser_download))
         .route("/api/batch", post(enqueue_batch))
         .route("/api/refresh/pending", post(pending_refreshes))
         .route("/api/refresh/complete", post(complete_refresh))
@@ -86,6 +89,21 @@ async fn complete_refresh(
     } else {
         StatusCode::CONFLICT
     }
+}
+
+async fn enqueue_browser_download(
+    State(manager): State<Arc<DownloadManager>>,
+    headers: HeaderMap,
+    Json(download): Json<BrowserDownload>,
+) -> impl IntoResponse {
+    let Some(origin) = extension_origin(&headers) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let Some((request, session)) = download.into_download(origin) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let id = manager.enqueue_browser_download(request, session);
+    Json(json!({ "status": "queued", "id": id })).into_response()
 }
 
 async fn check_bridge_origin(request: Request, next: Next) -> axum::response::Response {

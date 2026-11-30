@@ -9,6 +9,7 @@ use futures_util::StreamExt;
 use tokio::fs::OpenOptions;
 use tokio::io::AsyncWriteExt;
 
+use crate::browser_session::{SESSION_NEEDED, SESSION_REDIRECT};
 use crate::config::{format_bytes, safe_filename, url_filename};
 use crate::link_refresh::EXPIRED_STATUS;
 use crate::manager::DownloadManager;
@@ -24,6 +25,16 @@ pub async fn run_direct(
 ) {
     let task_id = task.id.clone();
     let settings = manager.get_settings();
+    let browser_session = manager.browser_session(&task_id);
+    if task.requires_browser_session && !browser_session.as_ref().is_some_and(|session| {
+        crate::link_refresh::web_url(&task.url).is_some_and(|url| session.allows(&url))
+    }) {
+        manager.update_task(&task_id, |task| {
+            task.state = "paused".into();
+            task.status = SESSION_NEEDED.into();
+        });
+        return;
+    }
     let client = (|| {
         let builder = reqwest::Client::builder()
             .user_agent(network_settings::user_agent(&settings.custom_user_agent)?)
@@ -32,6 +43,17 @@ pub async fn run_direct(
             ProxyRoute::System => builder,
             ProxyRoute::Direct => builder.no_proxy(),
             ProxyRoute::Manual(url) => builder.proxy(reqwest::Proxy::all(url).map_err(|_| ())?),
+        };
+        let builder = if let Some(scope) = browser_session.clone() {
+            builder.referer(false).redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() >= 10 || !scope.allows(attempt.url()) {
+                    attempt.stop()
+                } else {
+                    attempt.follow()
+                }
+            }))
+        } else {
+            builder
         };
         builder.build().map_err(|_| ())
     })();
@@ -92,7 +114,11 @@ pub async fn run_direct(
         let existing_bytes = tokio::fs::metadata(&part_path).await.map(|m| m.len()).unwrap_or(0);
 
         let mut req = client.get(&task.url);
-        if !task.referer.is_empty() {
+        if let Some(session) = &browser_session {
+            let current_session = manager.browser_session(&task_id);
+            req = req.headers(current_session.as_ref().unwrap_or(session)
+                .headers(!settings.custom_user_agent.trim().is_empty()));
+        } else if !task.referer.is_empty() {
             req = req.header("Referer", &task.referer);
         }
         if existing_bytes > 0 {
@@ -115,6 +141,13 @@ pub async fn run_direct(
         };
         let resp = match response {
             Ok(r) if matches!(r.status(), reqwest::StatusCode::OK | reqwest::StatusCode::PARTIAL_CONTENT) => r,
+            Ok(r) if browser_session.is_some() && r.status().is_redirection() => {
+                manager.update_task(&task_id, |task| {
+                    task.state = "paused".into();
+                    task.status = SESSION_REDIRECT.into();
+                });
+                return;
+            }
             Ok(r) if r.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE => {
                 manager.update_task(&task_id, |t| {
                     t.state = "paused".into();

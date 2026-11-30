@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+mod browser_session;
 mod categories;
 #[cfg(windows)]
 mod completion;

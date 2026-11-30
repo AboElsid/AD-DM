@@ -1,6 +1,7 @@
 use eframe::egui::{self, Align, FontId, Layout, Margin, RichText, Sense, Shape, Stroke, Vec2};
 
 use crate::categories::{valid_component, Category};
+use crate::browser_session::CookieBrowser;
 use crate::extension_detect::{
     copy_extension_path, detect_extensions, open_browser_extensions_setup, open_extension_folder,
     ExtensionReport,
@@ -321,6 +322,23 @@ pub fn render_settings_view(
         // ───────────── Browser & automation ─────────────
         group(ui, p, Icon::Globe, &tr(lang, "Browser & automation", "المتصفح والأتمتة"), |ui| {
             row(
+                ui, p, &tr(lang, "Browser cookies for media", "ملفات تعريف الارتباط للوسائط"),
+                &tr(lang, "Let yt-dlp use your chosen browser’s signed-in session.", "اسمح لأداة yt-dlp باستخدام جلسة تسجيل الدخول في المتصفح المحدد."),
+                false, |ui| {
+                    let before = settings.cookies_from_browser;
+                    egui::ComboBox::from_id_salt("media_cookie_browser")
+                        .width(140.0)
+                        .selected_text(cookie_browser_label(lang, before))
+                        .show_ui(ui, |ui| {
+                            for browser in CookieBrowser::ALL {
+                                ui.selectable_value(&mut settings.cookies_from_browser, browser,
+                                    cookie_browser_label(lang, browser));
+                            }
+                        });
+                    changed |= settings.cookies_from_browser != before;
+                },
+            );
+            row(
                 ui,
                 p,
                 &tr(lang, "Detect copied links", "التقاط الروابط المنسوخة"),
@@ -563,6 +581,16 @@ fn proxy_mode_label(lang: AppLanguage, mode: ProxyMode) -> String {
         ProxyMode::System => tr(lang, "System", "النظام"),
         ProxyMode::Http => tr(lang, "HTTP", "HTTP"),
         ProxyMode::Socks5 => tr(lang, "SOCKS5", "SOCKS5"),
+    }
+}
+
+fn cookie_browser_label(lang: AppLanguage, browser: CookieBrowser) -> String {
+    match browser {
+        CookieBrowser::None => tr(lang, "None", "بدون متصفح"),
+        CookieBrowser::Chrome => tr(lang, "Chrome", "كروم"),
+        CookieBrowser::Edge => tr(lang, "Edge", "إيدج"),
+        CookieBrowser::Brave => tr(lang, "Brave", "بريف"),
+        CookieBrowser::Firefox => tr(lang, "Firefox", "فايرفوكس"),
     }
 }
 

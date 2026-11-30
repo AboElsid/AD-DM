@@ -178,6 +178,15 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
         return raw.to_string();
     }
     let low = raw.to_lowercase();
+    if raw == crate::browser_session::SESSION_NEEDED {
+        return tr(lang, raw, "جلسة المتصفح مطلوبة؛ أرسل الرابط مجدداً من المتصفح");
+    }
+    if raw == crate::browser_session::SESSION_REDIRECT {
+        return tr(lang, raw, "تعذّر متابعة إعادة التوجيه باستخدام جلسة المتصفح");
+    }
+    if raw == crate::browser_session::MEDIA_COOKIES_FAILED {
+        return tr(lang, raw, "تعذّرت على yt-dlp قراءة ملفات تعريف الارتباط من المتصفح");
+    }
     if raw == crate::network_settings::INVALID_NETWORK_SETTINGS {
         return tr(lang, raw, "إعدادات الخادم الوكيل أو وكيل المستخدم غير صالحة");
     }

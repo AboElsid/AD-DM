@@ -65,6 +65,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub custom_user_agent: String,
     #[serde(default)]
+    pub cookies_from_browser: crate::browser_session::CookieBrowser,
+    #[serde(default)]
     pub auto_categorize: bool,
     #[serde(default = "crate::categories::default_category_names")]
     pub category_names: [String; 6],
@@ -94,6 +96,7 @@ impl Default for AppSettings {
             schedule: crate::scheduler::QueueSchedule::default(),
             proxy: Default::default(),
             custom_user_agent: String::new(),
+            cookies_from_browser: Default::default(),
             auto_categorize: false,
             category_names: crate::categories::default_category_names(),
             audio_bitrate: "192K".to_string(),
@@ -188,6 +191,8 @@ pub struct DownloadTask {
     pub priority: DownloadPriority,
     #[serde(default)]
     pub integrity: crate::file_integrity::FileIntegrity,
+    #[serde(default)]
+    pub requires_browser_session: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

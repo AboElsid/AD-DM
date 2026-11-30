@@ -1,0 +1,7 @@
+{
+  "sessionMenuTitle": { "message": "Download with AD-DM using browser session" },
+  "sessionQueued": { "message": "Authenticated download queued in AD-DM" },
+  "sessionOriginRequired": { "message": "Use a download link from the same secure website as this page." },
+  "sessionPermissionDenied": { "message": "Cookie access was declined." },
+  "sessionFailed": { "message": "Could not send the browser session to AD-DM." }
+}

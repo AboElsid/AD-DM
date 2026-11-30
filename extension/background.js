@@ -137,6 +137,11 @@ chrome.runtime.onInstalled.addListener(() => {
       title: "Download Audio (MP3) with AD-DM",
       contexts: ["link", "video", "audio", "page"]
     });
+    chrome.contextMenus.create({
+      id: "fastdm-browser-session",
+      title: chrome.i18n.getMessage("sessionMenuTitle"),
+      contexts: ["link", "video", "audio"]
+    });
   });
 });
 
@@ -269,7 +274,77 @@ async function sendToAdDm(payload) {
   }
 }
 
+let collectingSession = false;
+
+async function sessionFeedback(tabId, message, ok = false) {
+  if (tabId == null) return;
+  await chrome.action.setBadgeBackgroundColor({ tabId, color: ok ? "#167a42" : "#bc3434" });
+  await chrome.action.setBadgeText({ tabId, text: ok ? "OK" : "!" });
+  await chrome.action.setTitle({ tabId, title: chrome.i18n.getMessage(message) });
+}
+
+async function sendBrowserSession(info, tab) {
+  if (collectingSession || tab?.id == null) return;
+  const targetUrl = pageKey(info.linkUrl || info.srcUrl);
+  const pageUrl = pageKey(info.pageUrl || tab.url);
+  if (!targetUrl || !pageUrl) {
+    await sessionFeedback(tab.id, "sessionOriginRequired");
+    return;
+  }
+  const target = new URL(targetUrl);
+  const loopback = ["localhost", "[::1]"].includes(target.hostname)
+    || /^127(?:\.[0-9]{1,3}){3}$/.test(target.hostname);
+  if (target.origin !== new URL(pageUrl).origin || (target.protocol !== "https:" && !loopback)) {
+    await sessionFeedback(tab.id, "sessionOriginRequired");
+    return;
+  }
+
+  collectingSession = true;
+  let granted = false;
+  try {
+    granted = await chrome.permissions.request({ permissions: ["cookies"] });
+    if (!granted) {
+      await sessionFeedback(tab.id, "sessionPermissionDenied");
+      return;
+    }
+    const stores = await chrome.cookies.getAllCookieStores();
+    const store = stores.find(({ tabIds }) => tabIds.includes(tab.id));
+    if (!store) throw new Error("No cookie store for this tab");
+    const cookies = await chrome.cookies.getAll({ url: targetUrl, storeId: store.id });
+    const cookie = cookies
+      .filter(({ name, value, partitionKey }) => !partitionKey
+        && /^[^\s=;,]+$/.test(name) && !/[;\r\n]/.test(value))
+      .sort((a, b) => b.path.length - a.path.length)
+      .map(({ name, value }) => `${name}=${value}`)
+      .join("; ");
+    const response = await fetch(`${BRIDGE_URL}/api/browser-download`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: targetUrl,
+        page_url: pageUrl,
+        title: tab.title || "",
+        cookie,
+        user_agent: navigator.userAgent,
+        accept_language: navigator.languages.slice(0, 8).join(", ")
+      }),
+      signal: AbortSignal.timeout(4000)
+    });
+    if (!response.ok) throw new Error("Browser download rejected");
+    await sessionFeedback(tab.id, "sessionQueued", true);
+  } catch {
+    await sessionFeedback(tab.id, "sessionFailed").catch(() => {});
+  } finally {
+    if (granted) await chrome.permissions.remove({ permissions: ["cookies"] }).catch(() => {});
+    collectingSession = false;
+  }
+}
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === "fastdm-browser-session") {
+    await sendBrowserSession(info, tab);
+    return;
+  }
   if (info.menuItemId === "fastdm-batch") {
     const links = (info.selectionText || "").match(/https?:\/\/[^\s<>"']+/gi) || [];
     let message;

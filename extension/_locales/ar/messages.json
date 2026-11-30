@@ -1,0 +1,7 @@
+{
+  "sessionMenuTitle": { "message": "التحميل باستخدام جلسة المتصفح في AD-DM" },
+  "sessionQueued": { "message": "تمت إضافة التحميل باستخدام جلسة المتصفح إلى AD-DM" },
+  "sessionOriginRequired": { "message": "استخدم رابط تحميل من الموقع الآمن نفسه الذي فُتحت فيه هذه الصفحة." },
+  "sessionPermissionDenied": { "message": "تم رفض الوصول إلى ملفات تعريف الارتباط." },
+  "sessionFailed": { "message": "تعذّر إرسال جلسة المتصفح إلى AD-DM." }
+}
