@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     extract::{Request, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::IntoResponse,
     routing::{get, post},
@@ -35,6 +35,8 @@ pub fn build_router(manager: Arc<DownloadManager>) -> Router {
         .route("/api/state", get(get_state))
         .route("/download", post(enqueue_download))
         .route("/api/batch", post(enqueue_batch))
+        .route("/api/refresh/pending", post(pending_refreshes))
+        .route("/api/refresh/complete", post(complete_refresh))
         .route("/api/show", post(show_window))
         .route("/api/cancel", post(cancel_task))
         .route("/api/remove", post(remove_task))
@@ -47,6 +49,43 @@ pub fn build_router(manager: Arc<DownloadManager>) -> Router {
 
 fn is_extension(origin: &HeaderValue) -> bool {
     origin.to_str().is_ok_and(|value| value.starts_with("chrome-extension://"))
+}
+
+fn extension_origin(headers: &HeaderMap) -> Option<&str> {
+    let origin = headers.get(header::ORIGIN)?.to_str().ok()?;
+    let id = origin.strip_prefix("chrome-extension://")?;
+    (id.len() == 32 && id.bytes().all(|byte| (b'a'..=b'p').contains(&byte))).then_some(origin)
+}
+
+async fn pending_refreshes(
+    State(manager): State<Arc<DownloadManager>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let Some(origin) = extension_origin(&headers) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    Json(manager.pending_link_refreshes(origin)).into_response()
+}
+
+#[derive(Deserialize)]
+struct LinkRefresh {
+    id: String,
+    url: String,
+}
+
+async fn complete_refresh(
+    State(manager): State<Arc<DownloadManager>>,
+    headers: HeaderMap,
+    Json(refresh): Json<LinkRefresh>,
+) -> StatusCode {
+    let Some(origin) = extension_origin(&headers) else {
+        return StatusCode::FORBIDDEN;
+    };
+    if manager.refresh_link(&refresh.id, &refresh.url, Some(origin)) {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::CONFLICT
+    }
 }
 
 async fn check_bridge_origin(request: Request, next: Next) -> axum::response::Response {
@@ -62,19 +101,27 @@ async fn check_bridge_origin(request: Request, next: Next) -> axum::response::Re
 #[derive(Deserialize)]
 struct BatchRequest {
     links: String,
+    #[serde(default)]
+    page_url: String,
 }
 
 async fn enqueue_batch(
     State(mgr): State<Arc<DownloadManager>>,
+    headers: HeaderMap,
     Json(req): Json<BatchRequest>,
 ) -> impl IntoResponse {
     let links = collect_batch_links(&req.links);
     if links.is_empty() || links.len() > MAX_BATCH_LINKS {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Expected 1 to 100 unique HTTP(S) links" })));
     }
+    let origin = extension_origin(&headers).unwrap_or_default();
+    let page_url = crate::link_refresh::web_url(&req.page_url).map(String::from).unwrap_or_default();
     let requests = links.into_iter().map(|url| DownloadRequest {
         url,
         mode: "Direct File (8x)".into(),
+        page_url: page_url.clone(),
+        referer: page_url.clone(),
+        extension_origin: origin.to_owned(),
         ..DownloadRequest::default()
     }).collect();
     let ids = mgr.enqueue_batch(requests);
@@ -114,7 +161,8 @@ async fn get_state(State(mgr): State<Arc<DownloadManager>>) -> impl IntoResponse
 
 async fn enqueue_download(
     State(mgr): State<Arc<DownloadManager>>,
-    Json(req): Json<DownloadRequest>,
+    headers: HeaderMap,
+    Json(mut req): Json<DownloadRequest>,
 ) -> impl IntoResponse {
     if collect_batch_links(&req.url).len() != 1 || req.url.contains(['\r', '\n']) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Expected an HTTP(S) URL" })));
@@ -126,6 +174,7 @@ async fn enqueue_download(
         mgr.set_pending_url(req.url);
         return (StatusCode::OK, Json(json!({ "status": "opened" })));
     }
+    req.extension_origin = extension_origin(&headers).unwrap_or_default().to_owned();
     let id = mgr.enqueue(req);
     (StatusCode::OK, Json(json!({ "status": "queued", "id": id })))
 }

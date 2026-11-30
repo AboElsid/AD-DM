@@ -143,6 +143,7 @@
       url: options.url || location.href,
       title: document.title.replace(" - YouTube", ""),
       referer: options.referer || location.href,
+      page_url: location.href,
       mode: options.mode || "Auto / Video (MP4)",
       quality: options.quality || "Best Available",
       open_only: Boolean(options.open_only)
@@ -158,6 +159,7 @@
             quality: payload.quality,
             title: payload.title,
             referer: payload.referer,
+            page_url: payload.page_url,
             open_only: payload.open_only ? "1" : "0"
           });
           const a = document.createElement("a");
@@ -344,7 +346,25 @@
     document.getElementById(FLOAT_ID)?.classList.remove("fastdm-open");
   });
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg.type === "FASTDM_FIND_REFRESH_LINK") {
+      const page = new URL(location.href);
+      page.hash = "";
+      if (sender.id !== chrome.runtime.id || page.href !== msg.pageUrl) return;
+      const matches = new Set();
+      for (const node of document.querySelectorAll("a[href], video[src], audio[src], source[src]")) {
+        try {
+          const url = new URL(node.href || node.src, location.href);
+          if (url.username || url.password || !url.search) continue;
+          url.hash = "";
+          if (url.origin + url.pathname === msg.resourceUrl) matches.add(url.href);
+          if (matches.size > 1) break;
+        } catch {
+          // Ignore invalid URLs.
+        }
+      }
+      sendResponse({ url: matches.size === 1 ? matches.values().next().value : null });
+    }
     if (msg.type === "FASTDM_STREAMS_UPDATED") {
       sniffedStreams = msg.streams || [];
       ensureUI();
@@ -357,6 +377,7 @@
         quality: p.quality || "Best Available",
         title: p.title || "",
         referer: p.referer || location.href,
+        page_url: p.page_url || location.href,
         open_only: "0"
       });
       const a = document.createElement("a");

@@ -14,6 +14,7 @@ use crate::{completion::{PowerRequest, QueueCompletion}, models::CompletionActio
 use crate::categories::Category;
 use crate::config::{is_media_url, url_filename, DIRECT_EXTENSIONS};
 use crate::engines::{direct::run_direct, media::run_media};
+use crate::link_refresh::{self, RefreshWork};
 use crate::models::{AppSettings, DownloadRequest, DownloadTask, StateResponse};
 use crate::scheduler::{QueueScheduler, SCHEDULE_WAIT};
 
@@ -178,6 +179,7 @@ impl DownloadManager {
                     if prev == "running" && match t.state.as_str() {
                         "done" => true,
                         "error" => t.status != "Cancelled",
+                        "expired" => true,
                         "paused" => !t.status.starts_with("Paused"),
                         _ => false,
                     } {
@@ -286,7 +288,7 @@ impl DownloadManager {
     }
 
     pub fn clear_finished(&self) {
-        self.tasks.lock().unwrap().retain(|t| matches!(t.state.as_str(), "running" | "paused" | "queued"));
+        self.tasks.lock().unwrap().retain(|t| matches!(t.state.as_str(), "running" | "paused" | "queued" | "expired"));
         self.persist_tasks();
     }
 
@@ -348,6 +350,10 @@ impl DownloadManager {
         } else {
             settings.download_dir.clone()
         };
+        let page_url = link_refresh::web_url(&req.page_url)
+            .or_else(|| link_refresh::web_url(&req.referer))
+            .map(Into::into)
+            .unwrap_or_default();
         DownloadTask {
             id,
             url: req.url,
@@ -366,10 +372,60 @@ impl DownloadManager {
             subtitles: req.subtitles,
             playlist: req.playlist,
             referer: req.referer,
+            page_url,
+            extension_origin: req.extension_origin,
+            automatic_refreshes: 0,
+            resume_validator: String::new(),
+            resume_total: None,
             file_path: String::new(),
             legacy_partial: false,
             speed_limit_kib: 0,
         }
+    }
+
+    pub fn pending_link_refreshes(&self, extension_origin: &str) -> Vec<RefreshWork> {
+        self.tasks.lock().unwrap().iter().filter_map(|task| {
+            if task.state != "expired" || task.extension_origin != extension_origin
+                || task.automatic_refreshes >= link_refresh::MAX_AUTOMATIC_REFRESHES
+            {
+                return None;
+            }
+            let page_url = link_refresh::web_url(&task.page_url)?;
+            Some(RefreshWork {
+                id: task.id.clone(),
+                page_url: page_url.into(),
+                resource_url: link_refresh::resource_url(&task.url)?,
+            })
+        }).collect()
+    }
+
+    pub fn refresh_link(self: &Arc<Self>, id: &str, url: &str, origin: Option<&str>) -> bool {
+        let dispatch = self.dispatch_lock.lock().unwrap();
+        let mut changed = false;
+        self.update_task(id, |task| {
+            if task.state != "expired" || origin.is_some_and(|owner| {
+                task.extension_origin != owner || task.automatic_refreshes >= link_refresh::MAX_AUTOMATIC_REFRESHES
+            }) {
+                return;
+            }
+            let Some(url) = link_refresh::replacement_url(&task.url, url) else {
+                return;
+            };
+            task.url = url;
+            if origin.is_some() {
+                task.automatic_refreshes += 1;
+            }
+            task.state = "queued".into();
+            task.status = "Queued".into();
+            changed = true;
+        });
+        if changed {
+            #[cfg(windows)]
+            { self.completion.lock().unwrap().pending = None; }
+            drop(dispatch);
+            self.dispatch();
+        }
+        changed
     }
 
     pub fn dispatch(self: &Arc<Self>) {

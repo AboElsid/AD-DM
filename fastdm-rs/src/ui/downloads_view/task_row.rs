@@ -171,6 +171,7 @@ fn task_row(
                 "queued" => (tr(lang, "Waiting", "في الانتظار"), p.muted),
                 "done" => (tr(lang, "Completed", "مكتمل"), p.success),
                 "paused" => (tr(lang, "Paused", "متوقف"), p.muted),
+                "expired" => (tr(lang, "Link expired", "انتهت صلاحية الرابط"), p.danger),
                 _ => (tr(lang, "Needs attention", "يحتاج مراجعة"), p.danger),
             };
             status_pill(ui, state, color);
@@ -293,6 +294,7 @@ pub(super) fn render_details(
     task: &DownloadTask,
     detail: &mut Option<String>,
     manager: &Arc<DownloadManager>,
+    rt: &tokio::runtime::Handle,
 ) {
     let ctx = ui.ctx().clone();
     let mut open = true;
@@ -353,6 +355,39 @@ pub(super) fn render_details(
                 ui.add_space(2.0);
             }
             ui.add_space(8.0);
+
+            if task.state == "expired" {
+                if let Some(page_url) = crate::link_refresh::web_url(&task.page_url) {
+                    ui.hyperlink_to(tr(lang, "Open the original page", "فتح الصفحة الأصلية"), page_url.as_str());
+                }
+                let draft_id = ui.id().with((&task.id, "replacement_link"));
+                let (mut text, mut rejected): (String, bool) = ui.data(|data| {
+                    data.get_temp(draft_id).unwrap_or_default()
+                });
+                ui.horizontal(|ui| {
+                    if ui.add(egui::TextEdit::singleline(&mut text).id_salt(draft_id)
+                        .desired_width(300.0)
+                        .hint_text(tr(lang, "Paste a fresh link", "ألصق رابطاً جديداً"))).changed()
+                    {
+                        rejected = false;
+                    }
+                    let can_resume = !text.trim().is_empty();
+                    if ghost_button(ui, p, &tr(lang, "Resume with link", "استئناف بهذا الرابط"),
+                        Vec2::new(145.0, 30.0), can_resume).clicked() && can_resume
+                    {
+                        let _guard = rt.enter();
+                        rejected = !manager.refresh_link(&task.id, text.trim(), None);
+                        if !rejected {
+                            text.clear();
+                        }
+                    }
+                });
+                if rejected {
+                    ui.label(tr(lang, "Use a fresh link for the same file.", "استخدم رابطاً جديداً للملف نفسه."));
+                }
+                ui.data_mut(|data| data.insert_temp(draft_id, (text, rejected)));
+                ui.add_space(8.0);
+            }
 
             if task.state != "done" {
                 ui.horizontal_wrapped(|ui| {

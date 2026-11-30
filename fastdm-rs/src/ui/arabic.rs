@@ -181,6 +181,12 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
     if raw == crate::scheduler::SCHEDULE_WAIT {
         return tr(lang, crate::scheduler::SCHEDULE_WAIT, "في انتظار الموعد المجدول");
     }
+    if raw == crate::link_refresh::EXPIRED_STATUS {
+        return tr(lang, crate::link_refresh::EXPIRED_STATUS, "انتهت صلاحية الرابط؛ الجزء المحمّل محفوظ");
+    }
+    if low.starts_with("source file changed") {
+        return tr(lang, raw, "تغيّر الملف في المصدر؛ الجزء المحمّل محفوظ");
+    }
     if low.starts_with("failed to launch yt-dlp") && low.contains("program not found") {
         return shape_arabic("أداة تحميل الميديا yt-dlp غير موجودة.");
     }

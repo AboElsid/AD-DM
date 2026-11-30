@@ -27,6 +27,94 @@ function sendHello(force = false) {
 sendHello(true);
 
 const tabStreams = new Map();
+const refreshAlarm = "addm-expired-links";
+let refreshJobs = [];
+let refreshing = false;
+const submissions = new Map();
+
+function pageKey(value) {
+  try {
+    const url = new URL(value);
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return "";
+    url.hash = "";
+    return url.href;
+  } catch {
+    return "";
+  }
+}
+
+function resourceKey(value) {
+  const page = pageKey(value);
+  if (!page) return "";
+  const url = new URL(page);
+  url.search = "";
+  return url.href;
+}
+
+async function submitRefresh(job, candidate) {
+  if (!candidate || resourceKey(candidate) !== job.resource_url) return;
+  const attempted = submissions.get(job.id) || new Set();
+  if (attempted.has(candidate) || attempted.size >= 16) return;
+  attempted.add(candidate);
+  submissions.set(job.id, attempted);
+  try {
+    const response = await fetch(`${BRIDGE_URL}/api/refresh/complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: job.id, url: candidate }),
+      signal: AbortSignal.timeout(4000)
+    });
+    if (response.ok) {
+      refreshJobs = refreshJobs.filter((pending) => pending.id !== job.id);
+    } else if (response.status !== 409) {
+      attempted.delete(candidate);
+    }
+  } catch {
+    attempted.delete(candidate);
+  }
+}
+
+async function pollLinkRefreshes() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    const response = await fetch(`${BRIDGE_URL}/api/refresh/pending`, {
+      method: "POST",
+      signal: AbortSignal.timeout(4000)
+    });
+    if (!response.ok) return;
+    refreshJobs = await response.json();
+    const pendingIds = new Set(refreshJobs.map((job) => job.id));
+    for (const id of submissions.keys()) if (!pendingIds.has(id)) submissions.delete(id);
+    if (refreshJobs.length === 0) return;
+    const tabs = await chrome.tabs.query({});
+    for (const job of refreshJobs) {
+      const tab = tabs.find((tab) => tab.id != null && pageKey(tab.url) === job.page_url);
+      if (!tab) continue;
+      try {
+        const result = await chrome.tabs.sendMessage(tab.id, {
+          type: "FASTDM_FIND_REFRESH_LINK",
+          pageUrl: job.page_url,
+          resourceUrl: job.resource_url
+        });
+        await submitRefresh(job, result?.url);
+      } catch {
+        // The page may be navigating or have content scripts disabled.
+      }
+    }
+  } catch {
+    refreshJobs = [];
+  } finally {
+    refreshing = false;
+  }
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === refreshAlarm) void pollLinkRefreshes();
+});
+chrome.alarms.get(refreshAlarm, (alarm) => {
+  if (!alarm) chrome.alarms.create(refreshAlarm, { periodInMinutes: 1 });
+});
 
 const MEDIA_EXT_RE = /\.(m3u8|mpd|mp4|mkv|webm|mp3|m4a|aac|flac|ogg)(\?|#|$)/i;
 const IGNORE_RE = /(doubleclick|googlesyndication|google-analytics|analytics|pixel|beacon|telemetry|adservice|pagead|favicon|thumb|sprite|preview\.mp4|\.ts(\?|$)|\.m4s(\?|$)|googlevideo\.com\/videoplayback)/i;
@@ -58,6 +146,7 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.tabs.onActivated.addListener(() => {
   sendHello(false);
+  void pollLinkRefreshes();
 });
 
 function classifyStream(url, contentType = "") {
@@ -124,6 +213,21 @@ chrome.webRequest.onBeforeRequest.addListener(
 
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
+    if (details.tabId >= 0 && details.method === "GET" && details.statusCode >= 200 && details.statusCode < 300
+      && refreshJobs.length > 0) {
+      const target = resourceKey(details.url);
+      const jobs = refreshJobs.filter((job) => job.resource_url === target);
+      if (jobs.length > 0) {
+        chrome.tabs.get(details.tabId).then((tab) => {
+          const from = pageKey(tab.url);
+          for (const job of jobs) {
+            if (from === job.page_url && details.initiator === new URL(job.page_url).origin) {
+              void submitRefresh(job, details.url);
+            }
+          }
+        }).catch(() => {});
+      }
+    }
     if (details.tabId < 0 || !details.responseHeaders) return;
     const ctHeader = details.responseHeaders.find((h) => h.name.toLowerCase() === "content-type");
     if (!ctHeader || !ctHeader.value) return;
@@ -173,7 +277,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       const response = await fetch(`${BRIDGE_URL}/api/batch`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ links: links.join("\n") })
+        body: JSON.stringify({ links: links.join("\n"), page_url: info.pageUrl || tab?.url || "" })
       });
       if (!response.ok) throw new Error("Select between 1 and 100 unique HTTP(S) links.");
       const result = await response.json();
@@ -197,7 +301,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     mode: isMp3 ? "Audio (MP3)" : "Auto / Video (MP4)",
     quality: "Best Available",
     title: tab?.title || "",
-    referer: tab?.url || ""
+    referer: tab?.url || "",
+    page_url: info.pageUrl || tab?.url || ""
   };
   const res = await sendToAdDm(payload);
   if (!res.ok && tab?.id) {

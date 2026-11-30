@@ -22,7 +22,8 @@ async function sendCurrentTab(mode) {
         mode,
         quality: "Best Available",
         title: tab.title || "",
-        referer: tab.url
+        referer: tab.url,
+        page_url: tab.url
       }
     },
     (res) => {

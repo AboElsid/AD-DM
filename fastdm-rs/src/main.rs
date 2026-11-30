@@ -8,6 +8,7 @@ mod engines;
 mod extension_detect;
 mod manager;
 mod models;
+mod link_refresh;
 #[cfg(windows)]
 mod notifications;
 mod server;
@@ -104,6 +105,7 @@ fn parse_protocol_arg(arg: &str) -> Option<crate::models::DownloadRequest> {
     let mut quality = "Best Available".to_string();
     let mut title = String::new();
     let mut referer = String::new();
+    let mut page_url = String::new();
     let mut open_only = false;
 
     for pair in query.split('&') {
@@ -115,6 +117,7 @@ fn parse_protocol_arg(arg: &str) -> Option<crate::models::DownloadRequest> {
                 "quality" => quality = decoded,
                 "title" => title = decoded,
                 "referer" => referer = decoded,
+                "page_url" => page_url = decoded,
                 "open_only" => open_only = decoded == "1" || decoded == "true",
                 _ => {}
             }
@@ -133,7 +136,9 @@ fn parse_protocol_arg(arg: &str) -> Option<crate::models::DownloadRequest> {
         playlist: false,
         title,
         referer,
+        page_url,
         open_only,
+        ..Default::default()
     })
 }
 

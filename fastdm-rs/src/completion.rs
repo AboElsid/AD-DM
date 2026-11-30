@@ -44,8 +44,8 @@ impl QueueCompletion {
                     PathBuf::from(&task.save_dir),
                 ));
             }
-            ("running" | "queued", "paused" | "error") => self.interrupt(&task.id),
-            ("paused" | "error", "queued") => {
+            ("running" | "queued", "paused" | "error" | "expired") => self.interrupt(&task.id),
+            ("paused" | "error" | "expired", "queued") => {
                 self.interrupted.remove(&task.id);
             }
             _ => {}

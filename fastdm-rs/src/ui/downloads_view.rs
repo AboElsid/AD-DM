@@ -34,7 +34,7 @@ impl Filter {
             Self::Running => task.state == "running",
             Self::Waiting => task.state == "queued",
             Self::Done => task.state == "done",
-            Self::Review => matches!(task.state.as_str(), "paused" | "error"),
+            Self::Review => matches!(task.state.as_str(), "paused" | "error" | "expired"),
         }
     }
 
@@ -142,7 +142,7 @@ pub fn render_downloads_view(
         .iter()
         .find(|task| Some(&task.id) == view.detail.as_ref())
     {
-        render_details(ui, p, lang, task, &mut view.detail, manager);
+        render_details(ui, p, lang, task, &mut view.detail, manager, rt);
         ui.add_space(10.0);
     }
 

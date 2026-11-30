@@ -151,6 +151,16 @@ pub struct DownloadTask {
     #[serde(default)]
     pub referer: String,
     #[serde(default)]
+    pub page_url: String,
+    #[serde(default)]
+    pub extension_origin: String,
+    #[serde(default)]
+    pub automatic_refreshes: u8,
+    #[serde(default)]
+    pub resume_validator: String,
+    #[serde(default)]
+    pub resume_total: Option<u64>,
+    #[serde(default)]
     pub file_path: String,
     #[serde(default = "legacy_partial_default")]
     pub legacy_partial: bool,
@@ -177,6 +187,10 @@ pub struct DownloadRequest {
     pub title: String,
     #[serde(default)]
     pub referer: String,
+    #[serde(default)]
+    pub page_url: String,
+    #[serde(skip)]
+    pub extension_origin: String,
     #[serde(default)]
     pub open_only: bool,
 }
@@ -238,6 +252,8 @@ impl Default for DownloadRequest {
             playlist: false,
             title: String::new(),
             referer: String::new(),
+            page_url: String::new(),
+            extension_origin: String::new(),
             open_only: false,
         }
     }

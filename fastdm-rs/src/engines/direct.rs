@@ -10,6 +10,7 @@ use tokio::fs::OpenOptions;
 use tokio::io::AsyncWriteExt;
 
 use crate::config::{format_bytes, safe_filename, url_filename, USER_AGENT};
+use crate::link_refresh::EXPIRED_STATUS;
 use crate::manager::DownloadManager;
 use crate::models::DownloadTask;
 
@@ -53,6 +54,8 @@ pub async fn run_direct(
 
     let mut attempt = 0u32;
     let max_retries = 10u32;
+    let mut validator = task.resume_validator;
+    let mut expected_total = task.resume_total;
 
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -79,6 +82,9 @@ pub async fn run_direct(
         }
         if existing_bytes > 0 {
             req = req.header("Range", format!("bytes={}-", existing_bytes));
+            if !validator.is_empty() {
+                req = req.header(reqwest::header::IF_RANGE, &validator);
+            }
             manager.update_task(&task_id, |t| {
                 t.status = format!("Resuming from {}...", format_bytes(existing_bytes));
             });
@@ -101,10 +107,23 @@ pub async fn run_direct(
                 });
                 return;
             }
-            Ok(r) if matches!(r.status(), reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::GONE) => {
+            Ok(r) if matches!(r.status(), reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::GONE) => {
                 manager.update_task(&task_id, |t| {
-                    t.state = "paused".into();
-                    t.status = format!("Source unavailable (HTTP {}); partial file kept", r.status().as_u16());
+                    t.state = "expired".into();
+                    t.status = EXPIRED_STATUS.into();
+                });
+                return;
+            }
+            Ok(r) if matches!(r.status(), reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST) => {
+                let status = r.status();
+                let expired = status != reqwest::StatusCode::NOT_FOUND && has_expired_signature(r).await;
+                manager.update_task(&task_id, |t| {
+                    t.state = if expired { "expired" } else { "paused" }.into();
+                    t.status = if expired {
+                        EXPIRED_STATUS.into()
+                    } else {
+                        format!("Source unavailable (HTTP {}); partial file kept", status.as_u16())
+                    };
                 });
                 return;
             }
@@ -125,6 +144,7 @@ pub async fn run_direct(
             }
         };
 
+        let response_validator = resume_validator(resp.headers());
         let is_partial = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
         if !is_partial && existing_bytes > 0 {
             manager.update_task(&task_id, |t| {
@@ -149,10 +169,36 @@ pub async fn run_direct(
                 });
                 return;
             };
+            if existing_bytes > 0 && (expected_total.is_some_and(|expected| expected != total)
+                || (!validator.is_empty() && response_validator.as_deref()
+                    .is_some_and(|received| received != validator && received.starts_with('"') == validator.starts_with('"'))))
+            {
+                manager.update_task(&task_id, |task| {
+                    task.state = "paused".into();
+                    task.status = "Source file changed; partial file kept".into();
+                });
+                return;
+            }
             total
         } else {
             content_len
         };
+
+        let updated_validator = match (existing_bytes, response_validator) {
+            (0, received) => received.unwrap_or_default(),
+            (_, Some(received)) if validator.is_empty() => received,
+            _ => validator.clone(),
+        };
+        let updated_total = (total_size > 0).then_some(total_size);
+        if validator != updated_validator || expected_total != updated_total {
+            validator = updated_validator;
+            expected_total = updated_total;
+            manager.update_task(&task_id, |task| {
+                task.resume_validator.clone_from(&validator);
+                task.resume_total = expected_total;
+            });
+            manager.persist_tasks();
+        }
 
         let mut file = match OpenOptions::new()
             .create(true)
@@ -300,6 +346,36 @@ pub async fn run_direct(
 
 fn transfer_time(bytes: usize, bytes_per_second: u64) -> Duration {
     Duration::from_secs_f64(bytes as f64 / bytes_per_second as f64)
+}
+
+fn resume_validator(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    let valid = |name| headers.get(name)?.to_str().ok();
+    valid(reqwest::header::ETAG)
+        .filter(|etag| etag.starts_with('"') && etag.ends_with('"'))
+        .or_else(|| valid(reqwest::header::LAST_MODIFIED))
+        .map(str::to_owned)
+}
+
+async fn has_expired_signature(mut response: reqwest::Response) -> bool {
+    let expired = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        ["requestexpired", "expiredtoken", "token expired", "signature expired", "signature has expired", "request has expired"]
+            .iter()
+            .any(|signal| text.contains(signal))
+    };
+    if ["www-authenticate", "x-amz-error-code", "x-ms-error-code"].iter().any(|name| {
+        response.headers().get(*name).and_then(|value| value.to_str().ok()).is_some_and(expired)
+    }) {
+        return true;
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        let mut preview = Vec::new();
+        while preview.len() < 4096 {
+            let Ok(Some(chunk)) = response.chunk().await else { break };
+            preview.extend_from_slice(&chunk[..chunk.len().min(4096 - preview.len())]);
+        }
+        expired(&String::from_utf8_lossy(&preview))
+    }).await.unwrap_or(false)
 }
 
 #[cfg(test)]
