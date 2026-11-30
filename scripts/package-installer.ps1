@@ -13,14 +13,14 @@ New-Item -ItemType Directory -Path $output -Force | Out-Null
 
 $tools = Join-Path ([System.IO.Path]::GetTempPath()) 'addm-inno-build-tools'
 New-Item -ItemType Directory -Path $tools -Force | Out-Null
-$compilerDir = Join-Path $tools 'Inno-6.6.1'
+$compilerDir = Join-Path $tools 'Inno-6.4.3'
 $compiler = Join-Path $compilerDir 'ISCC.exe'
 if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
-    $name = 'innosetup-6.6.1.exe'
-    gh release download is-6_6_1 --repo jrsoftware/issrc --pattern $name --dir $tools --skip-existing
+    $name = 'innosetup-6.4.3.exe'
+    gh release download is-6_4_3 --repo jrsoftware/issrc --pattern $name --dir $tools --skip-existing
     if ($LASTEXITCODE -ne 0) { throw 'Could not download Inno Setup' }
     $tool = Join-Path $tools $name
-    $expected = 'd243ce440c02705530699554fb9612b9b2bd7a2a90629cdb7f41e66f5faeb91f'
+    $expected = 'f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b'
     if ((Get-FileHash -LiteralPath $tool -Algorithm SHA256).Hash -ne $expected) {
         throw 'Inno Setup download failed SHA-256 verification'
     }
