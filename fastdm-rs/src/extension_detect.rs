@@ -50,6 +50,9 @@ pub fn resolve_extension_dir() -> Option<PathBuf> {
             return Some(clean_windows_path(resolved));
         }
     }
+    #[cfg(windows)]
+    return crate::bundled_media::extension_dir().map(clean_windows_path);
+    #[cfg(not(windows))]
     None
 }
 

@@ -1,9 +1,5 @@
 #ifndef AppRelease
-  #define AppRelease "4.0.0"
-#endif
-
-#ifndef StageDir
-  #define StageDir "..\release_stage"
+  #define AppRelease "4.0.1"
 #endif
 
 [Setup]
@@ -49,9 +45,6 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\fastdm-rs\target\release\ad-dm.exe"; DestDir: "{app}"; DestName: "AD-DM.exe"; Flags: ignoreversion
-Source: "..\extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#StageDir}\yt-dlp.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
-Source: "{#StageDir}\ffmpeg.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\AD-DM"; Filename: "{app}\AD-DM.exe"

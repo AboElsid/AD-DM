@@ -1,6 +1,6 @@
 [package]
 name = "ad-dm"
-version = "4.0.0"
+version = "4.0.1"
 edition = "2021"
 
 [dependencies]
@@ -56,3 +56,4 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["util"] }

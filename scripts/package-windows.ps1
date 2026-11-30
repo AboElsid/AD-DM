@@ -7,14 +7,8 @@ $version = [regex]::Match($manifest, '(?m)^version = "(\d+\.\d+\.\d+)"\r?$').Gro
 if (-not $version) { throw 'Expected a stable version in fastdm-rs/Cargo.toml' }
 
 $artifact = Join-Path $root 'fastdm-rs/target/release/ad-dm.exe'
-if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) { throw 'Build the release executable first' }
-$bundle = Join-Path $OutputDirectory "AD-DM-v$version-Windows-x64"
-$runtime = Join-Path $bundle 'runtime'
-New-Item -ItemType Directory -Path $runtime -ErrorAction Stop | Out-Null
-Copy-Item -LiteralPath $artifact -Destination (Join-Path $bundle 'AD-DM.exe')
-Copy-Item -LiteralPath $artifact -Destination (Join-Path $OutputDirectory 'AD-DM.exe')
-Copy-Item -LiteralPath (Join-Path $root 'extension') -Destination $bundle -Recurse
-Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $bundle
+$OutputDirectory = [System.IO.Path]::GetFullPath($OutputDirectory)
+New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 
 function Get-ReleaseAsset([string] $Repository, [string] $Pattern) {
     $json = gh api "repos/$Repository/releases/latest"
@@ -25,23 +19,60 @@ function Get-ReleaseAsset([string] $Repository, [string] $Pattern) {
         throw "Could not find one verified runtime asset in $Repository"
     }
     $asset = $assets[0]
-    gh release download $release.tag_name --repo $Repository --pattern $asset.name --dir $OutputDirectory | Out-Null
+    gh release download $release.tag_name --repo $Repository --pattern $asset.name --dir $OutputDirectory --skip-existing | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not download $($asset.name)" }
     $path = Join-Path $OutputDirectory $asset.name
     if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $asset.digest.Substring(7)) {
         throw "SHA-256 verification failed for $($asset.name)"
     }
-    $path
+    [pscustomobject]@{
+        Path = $path
+        Release = "https://github.com/$Repository/releases/tag/$($release.tag_name)"
+        Source = "https://github.com/$Repository/tree/$($release.tag_name)"
+    }
 }
 
 $ytdlp = Get-ReleaseAsset 'yt-dlp/yt-dlp' 'yt-dlp.exe'
-Copy-Item -LiteralPath $ytdlp -Destination $runtime
-$ffmpeg = Get-ReleaseAsset 'GyanD/codexffmpeg' 'ffmpeg-*-essentials_build.zip'
-$expanded = Join-Path $OutputDirectory 'ffmpeg'
-Expand-Archive -LiteralPath $ffmpeg -DestinationPath $expanded
-$ffmpegRoot = (Get-ChildItem -LiteralPath $expanded -Directory | Select-Object -First 1).FullName
-foreach ($file in @('ffmpeg.exe', 'ffprobe.exe')) {
-    Copy-Item -LiteralPath (Join-Path $ffmpegRoot "bin/$file") -Destination $runtime
+$ffmpeg = Get-ReleaseAsset 'GyanD/codexffmpeg' 'ffmpeg-*-essentials_build.7z'
+$qjs = Get-ReleaseAsset 'quickjs-ng/quickjs' 'qjs-windows-x86_64.exe'
+$notices = Join-Path $OutputDirectory 'embedded-tool-notices.txt'
+@"
+AD-DM bundles unchanged third-party tools. The tools are invoked as separate processes.
+
+yt-dlp release and source: $($ytdlp.Release)
+License and component notices: $($ytdlp.Source)#license
+
+FFmpeg Windows distribution: $($ffmpeg.Release)
+Build information and FFmpeg source links: https://www.gyan.dev/ffmpeg/builds/
+FFmpeg source: https://github.com/FFmpeg/FFmpeg
+The FFmpeg distribution license is written alongside the bundled executables.
+
+QuickJS-NG release: $($qjs.Release)
+QuickJS-NG source and license: $($qjs.Source)
+"@ | Set-Content -LiteralPath $notices -Encoding utf8
+
+$variables = @{
+    ADDM_BUNDLED_YTDLP = $ytdlp.Path
+    ADDM_BUNDLED_FFMPEG = $ffmpeg.Path
+    ADDM_BUNDLED_QJS = $qjs.Path
+    ADDM_BUNDLED_NOTICES = $notices
 }
-Copy-Item -LiteralPath (Join-Path $ffmpegRoot 'LICENSE') -Destination (Join-Path $runtime 'LICENSE-FFmpeg.txt')
-Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath "$bundle.zip"
+$previous = @{}
+try {
+    foreach ($key in $variables.Keys) {
+        $previous[$key] = [Environment]::GetEnvironmentVariable($key)
+        [Environment]::SetEnvironmentVariable($key, $variables[$key])
+    }
+    cargo build --release --locked --manifest-path (Join-Path $root 'fastdm-rs/Cargo.toml')
+    if ($LASTEXITCODE -ne 0) { throw 'Embedded release build failed' }
+} finally {
+    foreach ($key in $previous.Keys) {
+        [Environment]::SetEnvironmentVariable($key, $previous[$key])
+    }
+}
+
+$executable = Get-Item -LiteralPath $artifact
+if ($executable.Length -lt 45MB -or $executable.Length -gt 100MB) {
+    throw 'The executable does not fit the established embedded updater size range'
+}
+Copy-Item -LiteralPath $artifact -Destination (Join-Path $OutputDirectory 'AD-DM.exe')

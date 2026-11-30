@@ -47,9 +47,27 @@ pub fn ytdlp_path() -> String {
     }
     let executable = std::env::current_exe().ok();
     let working_directory = std::env::current_dir().ok();
-    find_ytdlp(executable.as_deref(), working_directory.as_deref())
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "yt-dlp".to_owned())
+    #[cfg(windows)]
+    {
+        static RESOLVED: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+        let mut resolved = RESOLVED.lock().unwrap();
+        if let Some(path) = resolved.as_ref().filter(|path| path.is_file()) {
+            return path.to_string_lossy().into_owned();
+        }
+        *resolved = path_dirs().map(|dir| dir.join("yt-dlp.exe"))
+            .find(|path| can_run(path, "--version"))
+            .or_else(|| find_ytdlp(executable.as_deref(), working_directory.as_deref())
+                .filter(|path| can_run(path, "--version")))
+            .or_else(crate::bundled_media::ytdlp_path);
+        if let Some(path) = &*resolved {
+            return path.to_string_lossy().into_owned();
+        }
+    }
+    #[cfg(not(windows))]
+    if let Some(path) = find_ytdlp(executable.as_deref(), working_directory.as_deref()) {
+        return path.to_string_lossy().into_owned();
+    }
+    "yt-dlp".into()
 }
 
 #[cfg(windows)]
@@ -87,12 +105,73 @@ fn find_ytdlp(
 }
 
 pub fn ffmpeg_location() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    [dir.join("runtime"), dir.to_path_buf()]
-        .into_iter()
-        .find(|path| path.join("ffmpeg.exe").is_file())
-        .map(|path| path.to_string_lossy().into_owned())
+    #[cfg(windows)]
+    {
+        static RESOLVED: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+        let mut resolved = RESOLVED.lock().unwrap();
+        if let Some(path) = resolved.as_ref().filter(|path| path.join("ffmpeg.exe").is_file() && path.join("ffprobe.exe").is_file()) {
+            return Some(path.to_string_lossy().into_owned());
+        }
+        let paired_tools = |dir: &std::path::PathBuf| {
+            can_run(&dir.join("ffmpeg.exe"), "-version") && can_run(&dir.join("ffprobe.exe"), "-version")
+        };
+        *resolved = path_dirs().find(paired_tools).or_else(|| {
+            let exe = std::env::current_exe().ok()?;
+            let dir = exe.parent()?;
+            [dir.join("runtime"), dir.to_path_buf()].into_iter().find(paired_tools)
+        }).or_else(crate::bundled_media::ffmpeg_location);
+        resolved.as_ref().map(|path| path.to_string_lossy().into_owned())
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+#[cfg(windows)]
+pub fn media_javascript_runtime(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let host = parsed.host_str()?;
+    if host != "youtu.be" && host != "youtube.com" && !host.ends_with(".youtube.com") {
+        return None;
+    }
+    if path_dirs().any(|dir| can_run(&dir.join("deno.exe"), "--version")) {
+        return None; // yt-dlp already enables Deno on PATH.
+    }
+    path_dirs().map(|dir| dir.join("qjs.exe"))
+        .find(|path| can_run(path, "-h"))
+        .or_else(crate::bundled_media::qjs_path)
+        .map(|path| format!("quickjs:{}", path.display()))
+}
+
+#[cfg(windows)]
+fn path_dirs() -> impl Iterator<Item = std::path::PathBuf> {
+    std::env::var_os("PATH").as_deref()
+        .map(|path| std::env::split_paths(path).filter(|dir| dir.is_absolute()).collect::<Vec<_>>())
+        .unwrap_or_default().into_iter()
+}
+
+#[cfg(windows)]
+fn can_run(path: &std::path::Path, version_arg: &str) -> bool {
+    use std::{os::windows::process::CommandExt, process::Stdio, time::{Duration, Instant}};
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(mut process) = std::process::Command::new(path)
+        .arg(version_arg)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .creation_flags(0x08000000).spawn() else {
+        return false;
+    };
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        match process.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => std::thread::sleep(Duration::from_millis(30)),
+            Err(_) => break,
+        }
+    }
+    let _ = process.kill();
+    let _ = process.wait();
+    false
 }
 
 pub fn is_media_url(url: &str) -> bool {

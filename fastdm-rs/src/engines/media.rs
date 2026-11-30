@@ -26,10 +26,38 @@ pub async fn run_media(
 ) {
     let task_id = task.id.clone();
     manager.update_task(&task_id, |t| {
-        t.status = "Fetching media metadata...".into();
+        t.status = "Preparing media tools...".into();
     });
 
-    let mut cmd = Command::new(ytdlp_path());
+    let url = task.url.clone();
+    let Ok((ytdlp, ffmpeg, js_runtime)) = tokio::task::spawn_blocking(move || {
+        #[cfg(windows)]
+        let js_runtime = crate::config::media_javascript_runtime(&url);
+        #[cfg(not(windows))]
+        let js_runtime: Option<String> = { let _ = url; None };
+        (ytdlp_path(), ffmpeg_location(), js_runtime)
+    }).await else {
+        manager.update_task(&task_id, |task| {
+            task.state = "error".into();
+            task.status = "Could not prepare media tools".into();
+        });
+        return;
+    };
+    if cancel.load(Ordering::Relaxed) || pause.load(Ordering::Relaxed) {
+        manager.update_task(&task_id, |task| {
+            if cancel.load(Ordering::Relaxed) {
+                task.state = "error".into();
+                task.status = "Cancelled".into();
+            } else {
+                task.state = "paused".into();
+                task.status = "Paused".into();
+            }
+        });
+        return;
+    }
+    manager.update_task(&task_id, |t| t.status = "Fetching media metadata...".into());
+
+    let mut cmd = Command::new(ytdlp);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
 
     #[cfg(windows)]
@@ -107,8 +135,11 @@ pub async fn run_media(
         cmd.arg("--no-cookies-from-browser");
     }
 
-    if let Some(ff_dir) = ffmpeg_location() {
+    if let Some(ff_dir) = ffmpeg {
         cmd.args(["--ffmpeg-location", &ff_dir]);
+    }
+    if let Some(runtime) = js_runtime {
+        cmd.args(["--js-runtimes", &runtime]);
     }
     if !task.playlist {
         cmd.arg("--no-playlist");

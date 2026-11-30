@@ -245,6 +245,12 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
     if low.starts_with("starting") {
         return shape_arabic("جارٍ بدء التحميل…");
     }
+    if low == "preparing media tools..." {
+        return shape_arabic("جارٍ تجهيز أدوات الوسائط…");
+    }
+    if low == "could not prepare media tools" {
+        return shape_arabic("تعذّر تجهيز أدوات الوسائط.");
+    }
     if low.contains("fetching media") {
         return shape_arabic("جارٍ جلب معلومات الوسائط…");
     }

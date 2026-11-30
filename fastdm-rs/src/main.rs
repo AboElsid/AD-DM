@@ -25,6 +25,8 @@ mod ui;
 #[cfg(windows)]
 mod app_update;
 #[cfg(windows)]
+mod bundled_media;
+#[cfg(windows)]
 mod ytdlp_update;
 
 use std::sync::Arc;

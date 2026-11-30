@@ -114,9 +114,10 @@ impl Updater {
 }
 
 async fn installed_version() -> Option<String> {
+    let executable = tokio::task::spawn_blocking(ytdlp_path).await.ok()?;
     let output = tokio::time::timeout(
         Duration::from_secs(10),
-        Command::new(ytdlp_path())
+        Command::new(executable)
             .args(["--ignore-config", "--version"])
             .stdin(Stdio::null())
             .kill_on_drop(true)

@@ -1,6 +1,9 @@
 fn main() {
     println!("cargo:rerun-if-changed=assets/app.ico");
     println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        embed_media();
+    }
 
     let ico = std::path::Path::new("assets/app.ico");
     if !ico.exists() {
@@ -60,4 +63,54 @@ END
             println!("cargo:rustc-link-arg={}", res_path.display());
         }
     }
+}
+
+
+fn embed_media() {
+    use std::fmt::Write as _;
+    use std::path::PathBuf;
+
+    let mut generated = String::new();
+    for (variable, constant) in [
+        ("ADDM_BUNDLED_YTDLP", "YTDLP"),
+        ("ADDM_BUNDLED_FFMPEG", "FFMPEG"),
+        ("ADDM_BUNDLED_QJS", "QJS"),
+        ("ADDM_BUNDLED_NOTICES", "NOTICES"),
+    ] {
+        println!("cargo:rerun-if-env-changed={variable}");
+        let expression = if let Some(input) = std::env::var_os(variable) {
+            let path = PathBuf::from(input).canonicalize().expect("Locate embedded runtime file");
+            println!("cargo:rerun-if-changed={}", path.display());
+            format!("Some(include_bytes!({:?}))", path.to_str().expect("UTF-8 runtime path"))
+        } else {
+            "None".into()
+        };
+        writeln!(generated, "pub const {constant}: Option<&[u8]> = {expression};").unwrap();
+    }
+
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../extension");
+    writeln!(generated, "pub const EXTENSION: &[(&str, &[u8])] = &[").unwrap();
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop() {
+        println!("cargo:rerun-if-changed={}", dir.display());
+        let mut entries: Vec<_> = std::fs::read_dir(&dir).unwrap().map(Result::unwrap).collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                dirs.push(path);
+            } else if kind.is_file() {
+                println!("cargo:rerun-if-changed={}", path.display());
+                let relative = path.strip_prefix(&root).unwrap().to_str().unwrap().replace('\\', "/");
+                writeln!(generated, "    ({relative:?}, include_bytes!({:?})),", path.to_str().unwrap()).unwrap();
+            }
+        }
+    }
+    generated.push_str("];\n");
+    std::fs::write(
+        PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("embedded_media.rs"),
+        generated,
+    ).expect("Write embedded runtime manifest");
 }

@@ -24,9 +24,9 @@ Fast, native Windows download manager by **DR.AD (AD Studio) — AboElsid**, bui
 
 In AD-DM, open **More → About & updates**. The app checks GitHub for a stable x64 release on startup. Choose **Download update**, then **Restart and update** after active transfers finish or are paused. The updater verifies the published SHA-256 and replaces the AD-DM executable. Settings, download history and partial downloads stay in your profile.
 
-For a first installation or updated browser extension and bundled tools, grab the Windows x64 ZIP from [Releases](https://github.com/AboElsid/AD-DM/releases). Extract it before running AD-DM.exe. Updates require keeping this executable name and a writable folder.
+For a first installation, download AD-DM.exe from [Releases](https://github.com/AboElsid/AD-DM/releases) and run it from a writable folder. Release builds contain the Windows media tools and the browser extension. AD-DM uses compatible tools available on PATH first. When needed, it prepares the bundled tools inside the Windows user data folder. The browser still requires loading the extension and granting its permissions from the browser setup screen.
 
-To publish a new stable build, update the version in `fastdm-rs/Cargo.toml` and regenerate `Cargo.lock`, commit, and push a matching `vX.Y.Z` tag. The release workflow attaches `AD-DM.exe` for in-app updates and the complete Windows ZIP for new installations.
+To publish a new stable build, update the version in fastdm-rs/Cargo.toml and regenerate Cargo.lock, commit, and push a matching vX.Y.Z tag. The release workflow builds and attaches the same standalone AD-DM.exe for downloads and in-app updates.
 
 ## Build from Source
 Anyone can verify and compile the exact binary from source:
@@ -35,12 +35,12 @@ git clone https://github.com/AboElsid/AD-DM.git
 cd AD-DM/fastdm-rs
 cargo build --release
 ```
-Requires `yt-dlp` and `ffmpeg` in `PATH` (or alongside the executable in `runtime/`).
+A plain source build uses external media tools. To build the self-contained Windows release, run scripts/package-windows.ps1 with an output directory and GitHub CLI access.
 
 ## Browser Extension
 1. Open `chrome://extensions` (or `edge://extensions`)
 2. Enable **Developer mode**
-3. Click **Load unpacked** and select the `extension/` folder
+3. Click **Load unpacked** and select the folder shown in AD-DM under **More → Browser extension**.
 
 Keep AD-DM running while you download from the browser. You can turn off **Send browser downloads to AD-DM** in the extension popup. Downloads stay with the browser when AD-DM is closed or cannot fetch the same file. Reload an already installed extension from the browser extensions page to grant the new downloads permission.
 
