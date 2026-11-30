@@ -11,7 +11,8 @@ use crate::queue_store::QueueStore;
 #[cfg(windows)]
 use crate::{completion::{PowerRequest, QueueCompletion}, models::CompletionAction};
 
-use crate::config::{is_media_url, DIRECT_EXTENSIONS};
+use crate::categories::Category;
+use crate::config::{is_media_url, url_filename, DIRECT_EXTENSIONS};
 use crate::engines::{direct::run_direct, media::run_media};
 use crate::models::{AppSettings, DownloadRequest, DownloadTask, StateResponse};
 
@@ -285,7 +286,8 @@ impl DownloadManager {
     }
 
     pub fn enqueue_batch(self: &Arc<Self>, requests: Vec<DownloadRequest>) -> Vec<String> {
-        let tasks: Vec<_> = requests.into_iter().map(|req| self.make_task(req)).collect();
+        let settings = self.get_settings();
+        let tasks: Vec<_> = requests.into_iter().map(|req| self.make_task(req, &settings)).collect();
         let ids = tasks.iter().map(|task| task.id.clone()).collect();
         {
             let _dispatch = self.dispatch_lock.lock().unwrap();
@@ -300,7 +302,7 @@ impl DownloadManager {
         ids
     }
 
-    fn make_task(&self, req: DownloadRequest) -> DownloadTask {
+    fn make_task(&self, req: DownloadRequest, settings: &AppSettings) -> DownloadTask {
         let id = Uuid::new_v4().to_string();
         let low = req.url.to_lowercase();
         let is_hls_or_dash = low.contains(".m3u8") || low.contains(".mpd");
@@ -320,7 +322,23 @@ impl DownloadManager {
             format!("MEDIA {}", req.quality.split_whitespace().next().unwrap_or("BEST"))
         };
 
-        let save_dir = self.get_download_dir();
+        let save_dir = if settings.auto_categorize {
+            let category = if use_direct {
+                Category::from_filename(url_filename(&req.url))
+            } else if req.mode == "Audio (MP3)" {
+                Category::Audio
+            } else {
+                match Category::from_filename(url_filename(&req.url)) {
+                    Category::Audio => Category::Audio,
+                    _ => Category::Video,
+                }
+            };
+            category.directory(std::path::Path::new(&settings.download_dir), &settings.category_names)
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            settings.download_dir.clone()
+        };
         DownloadTask {
             id,
             url: req.url,

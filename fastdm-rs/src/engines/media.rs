@@ -31,9 +31,9 @@ pub async fn run_media(
 
     let is_audio = task.mode == "Audio (MP3)";
     let outtmpl = if task.playlist {
-        format!(r"{}\%(playlist_title)s\%(playlist_index)02d - %(title)s.%(ext)s", task.save_dir)
+        r"%(playlist_title)s\%(playlist_index)02d - %(title)s.%(ext)s"
     } else {
-        format!(r"{}\%(title)s.%(ext)s", task.save_dir)
+        "%(title)s.%(ext)s"
     };
 
     let settings = manager.get_settings();
@@ -64,8 +64,10 @@ pub async fn run_media(
         &frags,
         "--user-agent",
         USER_AGENT,
+        "--paths",
+        &format!("home:{}", task.save_dir),
         "-o",
-        &outtmpl,
+        outtmpl,
     ]);
 
     if let Some(rate) = rate {

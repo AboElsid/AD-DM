@@ -101,6 +101,14 @@ pub fn safe_filename(name: &str) -> String {
     }
 }
 
+pub fn url_filename(url: &str) -> &str {
+    url.split(['?', '#'])
+        .next()
+        .and_then(|path| path.rsplit('/').next())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("downloaded_file")
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::find_ytdlp;

@@ -1,5 +1,6 @@
 use eframe::egui::{self, Align, FontId, Layout, Margin, RichText, Sense, Shape, Stroke, Vec2};
 
+use crate::categories::{valid_component, Category};
 use crate::extension_detect::{
     copy_extension_path, detect_extensions, open_browser_extensions_setup, open_extension_folder,
     ExtensionReport,
@@ -124,6 +125,32 @@ pub fn render_settings_view(
                         });
                 },
             );
+
+            row(
+                ui,
+                p,
+                &tr(lang, "Categorize downloads", "تصنيف التحميلات"),
+                &tr(lang, "Save new downloads in subfolders by file type.", "احفظ التحميلات الجديدة في مجلدات فرعية حسب نوع الملف."),
+                false,
+                |ui| changed |= toggle(ui, p, &mut settings.auto_categorize),
+            );
+
+            if settings.auto_categorize {
+                for category in Category::ALL {
+                    let (en, ar) = category.labels();
+                    let name = &mut settings.category_names[category as usize];
+                    let hint = if valid_component(name.trim()) {
+                        String::new()
+                    } else {
+                        tr(lang, "Using the default folder until the name is valid.", "يُستخدم المجلد الافتراضي حتى يصبح الاسم صالحاً.")
+                    };
+                    row(ui, p, &tr(lang, en, ar), &hint, false, |ui| {
+                        changed |= ui.add(egui::TextEdit::singleline(name)
+                            .id_salt(("download_category", category as usize))
+                            .desired_width(160.0)).changed();
+                    });
+                }
+            }
 
             row(
                 ui,

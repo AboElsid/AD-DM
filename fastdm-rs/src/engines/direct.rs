@@ -9,7 +9,7 @@ use futures_util::StreamExt;
 use tokio::fs::OpenOptions;
 use tokio::io::AsyncWriteExt;
 
-use crate::config::{format_bytes, safe_filename, USER_AGENT};
+use crate::config::{format_bytes, safe_filename, url_filename, USER_AGENT};
 use crate::manager::DownloadManager;
 use crate::models::DownloadTask;
 
@@ -27,8 +27,7 @@ pub async fn run_direct(
         .build()
         .unwrap();
 
-    let raw_name = url_filename(&task.url);
-    let fname = safe_filename(&raw_name);
+    let fname = safe_filename(url_filename(&task.url));
     let destination = PathBuf::from(&task.save_dir);
     let part_path = destination.join(format!(".{}.fastdm.part", task.id));
     if let Err(error) = tokio::fs::create_dir_all(&destination).await {
@@ -39,7 +38,10 @@ pub async fn run_direct(
         return;
     }
     if task.legacy_partial && !part_path.exists() {
-        let legacy = destination.join(format!("{fname}.fastdm.part"));
+        let legacy_name = task.url.split('?').next().unwrap_or(&task.url);
+        let legacy_name = legacy_name.rsplit('/').next().filter(|name| !name.is_empty());
+        let legacy_name = safe_filename(legacy_name.unwrap_or("downloaded_file"));
+        let legacy = destination.join(format!("{legacy_name}.fastdm.part"));
         let _ = tokio::fs::rename(legacy, &part_path).await;
     }
 
@@ -303,17 +305,6 @@ mod rate_tests {
         assert_eq!(transfer_time(512, 2048), Duration::from_millis(250));
         assert_eq!(transfer_time(0, 1024), Duration::ZERO);
     }
-}
-
-fn url_filename(url: &str) -> String {
-    url.split('?')
-        .next()
-        .unwrap_or(url)
-        .rsplit('/')
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("downloaded_file")
-        .to_string()
 }
 
 fn parse_content_range(range: &str) -> Option<(u64, u64, u64)> {

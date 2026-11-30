@@ -58,6 +58,10 @@ pub struct AppSettings {
     pub download_notifications: bool,
     #[serde(default)]
     pub after_completion: CompletionAction,
+    #[serde(default)]
+    pub auto_categorize: bool,
+    #[serde(default = "crate::categories::default_category_names")]
+    pub category_names: [String; 6],
     pub audio_bitrate: String,
     pub clipboard_monitor: bool,
     #[serde(default)]
@@ -81,6 +85,8 @@ impl Default for AppSettings {
             speed_limit_enabled: speed_limit_enabled_default(),
             download_notifications: false,
             after_completion: CompletionAction::None,
+            auto_categorize: false,
+            category_names: crate::categories::default_category_names(),
             audio_bitrate: "192K".to_string(),
             clipboard_monitor: false,
             ext_banner_dismissed: false,
