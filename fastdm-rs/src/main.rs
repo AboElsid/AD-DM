@@ -5,6 +5,7 @@ mod categories;
 #[cfg(windows)]
 mod completion;
 mod engines;
+mod file_integrity;
 mod extension_detect;
 mod manager;
 mod models;
@@ -190,6 +191,7 @@ fn main() {
     let manager = Arc::new(DownloadManager::new().expect("Open download queue"));
     {
         let _guard = rt_handle.enter();
+        manager.recover_hash_checks();
         manager.dispatch();
     }
 

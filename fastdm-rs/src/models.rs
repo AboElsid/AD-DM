@@ -180,6 +180,8 @@ pub struct DownloadTask {
     pub speed_limit_kib: u32,
     #[serde(default)]
     pub priority: DownloadPriority,
+    #[serde(default)]
+    pub integrity: crate::file_integrity::FileIntegrity,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

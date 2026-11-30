@@ -3,6 +3,7 @@ use std::sync::Arc;
 use eframe::egui::{self, FontId, RichText, Stroke, Vec2};
 
 use crate::config::format_bytes;
+use crate::file_integrity::{HashMatch, HashStatus};
 use crate::manager::DownloadManager;
 use crate::models::{AppLanguage, DownloadPriority, DownloadTask};
 use crate::ui::arabic::{localize_status, shape_arabic, tr};
@@ -466,6 +467,7 @@ pub(super) fn render_details(
                 )).size(12.0).color(p.muted));
                 ui.add_space(8.0);
             }
+            integrity_details(ui, p, lang, task, manager, rt);
             ui.horizontal_wrapped(|ui| {
                 let sz = Vec2::new(122.0, 32.0);
                 if ghost_button(ui, p, &tr(lang, "Copy link", "نسخ الرابط"), sz, true).clicked() {
@@ -495,6 +497,89 @@ pub(super) fn render_details(
     if !open {
         *detail = None;
     }
+}
+
+fn integrity_details(
+    ui: &mut egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    task: &DownloadTask,
+    manager: &Arc<DownloadManager>,
+    rt: &tokio::runtime::Handle,
+) {
+    let integrity = &task.integrity;
+    egui::CollapsingHeader::new(tr(lang, "File integrity", "سلامة الملف"))
+        .id_salt((&task.id, "file_integrity"))
+        .show(ui, |ui| {
+            let mut sha256 = integrity.expected_sha256.clone();
+            let mut md5 = integrity.expected_md5.clone();
+            let computed = integrity.computed.as_ref();
+            let sha_changed = hash_row(
+                ui, p, lang, tr(lang, "Expected SHA-256", "بصمة SHA-256 المتوقعة"),
+                &mut sha256, integrity.sha256_match(), computed.map(|hashes| hashes.sha256.as_str()),
+            );
+            let md5_changed = hash_row(
+                ui, p, lang, tr(lang, "Expected MD5", "بصمة MD5 المتوقعة"),
+                &mut md5, integrity.md5_match(), computed.map(|hashes| hashes.md5.as_str()),
+            );
+            if sha_changed || md5_changed {
+                let _guard = rt.enter();
+                manager.set_expected_hashes(&task.id, sha256, md5);
+            }
+            if task.state == "done" {
+                let checking = integrity.status.is_checking();
+                if checking {
+                    ui.label(tr(lang, "Calculating hashes…", "جارٍ حساب البصمات…"));
+                } else if integrity.status == HashStatus::Failed {
+                    ui.colored_label(p.danger, tr(lang, "Could not read the saved file.", "تعذّرت قراءة الملف المحفوظ."));
+                }
+                let can_check = !checking && !task.file_path.is_empty();
+                if ghost_button(ui, p, &tr(lang, "Check file", "فحص الملف"),
+                    Vec2::new(104.0, 28.0), can_check).clicked() && can_check
+                {
+                    let _guard = rt.enter();
+                    manager.check_file_integrity(&task.id);
+                }
+            }
+        });
+    ui.add_space(8.0);
+}
+
+fn hash_row(
+    ui: &mut egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    label: String,
+    expected: &mut String,
+    comparison: HashMatch,
+    computed: Option<&str>,
+) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(label);
+        changed = ui.add(egui::TextEdit::singleline(expected).font(egui::TextStyle::Monospace)
+            .desired_width(220.0).char_limit(80)).changed();
+        let result = match comparison {
+            HashMatch::NoExpected => None,
+            HashMatch::Invalid => Some((tr(lang, "Invalid hash", "بصمة غير صالحة"), p.danger)),
+            HashMatch::Pending => Some((tr(lang, "Awaiting check", "في انتظار الفحص"), p.muted)),
+            HashMatch::Match => Some((tr(lang, "Match", "متطابقة"), p.success)),
+            HashMatch::Mismatch => Some((tr(lang, "Mismatch", "غير متطابقة"), p.danger)),
+        };
+        if let Some((text, color)) = result {
+            ui.colored_label(color, text);
+        }
+    });
+    if let Some(value) = computed {
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::Label::new(RichText::new(value).monospace().size(11.5)).truncate())
+                .on_hover_text(value);
+            if ghost_button(ui, p, &tr(lang, "Copy hash", "نسخ البصمة"), Vec2::new(97.0, 26.0), true).clicked() {
+                ui.ctx().copy_text(value.to_owned());
+            }
+        });
+    }
+    changed
 }
 
 #[cfg(test)]

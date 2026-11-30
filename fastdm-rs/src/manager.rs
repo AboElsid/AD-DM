@@ -14,6 +14,9 @@ use crate::{completion::{PowerRequest, QueueCompletion}, models::CompletionActio
 use crate::categories::Category;
 use crate::config::{is_media_url, url_filename, DIRECT_EXTENSIONS};
 use crate::engines::{direct::run_direct, media::run_media};
+use crate::file_integrity::{self, HashStatus};
+#[cfg(windows)]
+use crate::file_integrity::HashMatch;
 use crate::link_refresh::{self, RefreshWork};
 use crate::models::{AppSettings, DownloadPriority, DownloadRequest, DownloadTask, StateResponse};
 use crate::scheduler::{QueueScheduler, SCHEDULE_WAIT};
@@ -232,6 +235,73 @@ impl DownloadManager {
         self.persist_tasks();
     }
 
+    pub fn set_expected_hashes(self: &Arc<Self>, id: &str, sha256: String, md5: String) {
+        let mut should_check = false;
+        self.update_task(id, |task| {
+            task.integrity.expected_sha256 = sha256;
+            task.integrity.expected_md5 = md5;
+            should_check = task.state == "done" && task.integrity.has_expected_hash()
+                && task.integrity.computed.is_none() && task.integrity.status == HashStatus::Idle;
+        });
+        self.persist_tasks();
+        if should_check {
+            self.check_file_integrity(id);
+        }
+    }
+
+    pub fn recover_hash_checks(self: &Arc<Self>) {
+        let pending: Vec<_> = self.tasks.lock().unwrap().iter()
+            .filter(|task| task.state == "done" && task.integrity.has_expected_hash()
+                && task.integrity.computed.is_none())
+            .map(|task| task.id.clone())
+            .collect();
+        for id in pending {
+            self.check_file_integrity(&id);
+        }
+    }
+
+    pub fn check_file_integrity(self: &Arc<Self>, id: &str) {
+        self.start_hash_check(id, false);
+    }
+
+    fn start_hash_check(self: &Arc<Self>, id: &str, at_completion: bool) {
+        let mut file = None;
+        self.update_task(id, |task| {
+            if task.state != "done" || (at_completion && !task.integrity.has_expected_hash()) {
+                return;
+            }
+            let already_checking = task.integrity.status.is_checking();
+            if at_completion {
+                task.integrity.status = HashStatus::CheckingCompletion;
+            } else if !already_checking {
+                task.integrity.status = HashStatus::Checking;
+            }
+            if !already_checking {
+                file = Some(PathBuf::from(&task.file_path));
+                task.integrity.computed = None;
+            }
+        });
+        let Some(file) = file else { return };
+        let manager = self.clone();
+        let id = id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let computed = file_integrity::compute(&file);
+            manager.update_task(&id, |task| {
+                #[cfg(windows)]
+                let check_blocks_completion = task.integrity.status == HashStatus::CheckingCompletion;
+                task.integrity.status = if computed.is_ok() { HashStatus::Idle } else { HashStatus::Failed };
+                task.integrity.computed = computed.ok();
+                #[cfg(windows)]
+                if check_blocks_completion && (task.integrity.status == HashStatus::Failed
+                    || [task.integrity.sha256_match(), task.integrity.md5_match()].contains(&HashMatch::Mismatch))
+                {
+                    manager.completion.lock().unwrap().interrupt(&id);
+                }
+            });
+            manager.persist_tasks();
+        });
+    }
+
     pub fn move_queued_task(&self, id: &str, target: &str, after: bool) {
         if id == target {
             return;
@@ -411,6 +481,7 @@ impl DownloadManager {
             legacy_partial: false,
             speed_limit_kib: 0,
             priority: DownloadPriority::default(),
+            integrity: Default::default(),
         }
     }
 
@@ -467,6 +538,8 @@ impl DownloadManager {
         let slots = max_concurrent.saturating_sub(active.len());
         let mut tasks = self.tasks.lock().unwrap();
         let has_queued = tasks.iter().any(|task| task.state == "queued");
+        #[cfg(windows)]
+        let verifying = tasks.iter().any(|task| task.integrity.status == HashStatus::CheckingCompletion);
         let mut scheduler = self.scheduler.lock().unwrap();
         scheduler.update(settings.schedule, has_queued || !active.is_empty());
         if !scheduler.open && settings.schedule.stop_minute.is_some() {
@@ -505,7 +578,7 @@ impl DownloadManager {
             .collect();
         drop(tasks);
         #[cfg(windows)]
-        if active.is_empty() && !has_queued
+        if active.is_empty() && !has_queued && !verifying
             && self.completion.lock().unwrap().finish(settings.after_completion)
         {
             self.request_window();
@@ -575,6 +648,7 @@ impl DownloadManager {
                     task.status = "Download worker stopped unexpectedly".into();
                 });
             }
+            mgr.start_hash_check(&id, true);
             {
                 let _dispatch = mgr.dispatch_lock.lock().unwrap();
                 mgr.cancels.lock().unwrap().remove(&id);
