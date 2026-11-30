@@ -21,19 +21,37 @@ pub(super) fn render_about_view(
     lang: AppLanguage,
     updates: impl FnOnce(&mut egui::Ui) -> bool,
 ) -> bool {
+    let width = ui.available_width().min(720.0);
+    ui.with_layout(Layout::top_down(Align::Center), |ui| {
+        ui.allocate_ui_with_layout(egui::vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
+            about_content(ui, p, lang, updates)
+        })
+        .inner
+    })
+    .inner
+}
+
+fn about_content(
+    ui: &mut egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    updates: impl FnOnce(&mut egui::Ui) -> bool,
+) -> bool {
     let restart = about_card(ui, p, lang, updates);
 
-    ui.add_space(16.0);
+    ui.add_space(6.0);
 
     card_frame(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(
-            RichText::new(tr(lang, "Privacy & Security", "الخصوصية والأمان"))
-                .size(16.0)
-                .strong()
-                .color(p.text),
-        );
-        ui.add_space(10.0);
+        super::reading_row(ui, lang, 22.0, false, |ui| {
+            ui.label(
+                RichText::new(tr(lang, "Privacy & Security", "الخصوصية والأمان"))
+                    .size(16.0)
+                    .strong()
+                    .color(p.text),
+            );
+        });
+        ui.spacing_mut().item_spacing.y = 5.0;
         for (en, ar) in [
             (
                 "Zero telemetry — no analytics, no tracking, and no accounts.",
@@ -48,30 +66,40 @@ pub(super) fn render_about_view(
                 "مفتوح المصدر — مبني بالكامل بلغة Rust مع حفظ واستكمال التحميلات.",
             ),
         ] {
-            ui.horizontal(|ui| {
+            super::reading_row(ui, lang, 18.0, false, |ui| {
                 status_dot(ui, p.success);
-                ui.label(RichText::new(tr(lang, en, ar)).size(13.5).color(p.text));
+                ui.add(
+                    egui::Label::new(RichText::new(tr(lang, en, ar)).size(13.5).color(p.text))
+                        .wrap(),
+                );
             });
-            ui.add_space(4.0);
         }
     });
 
-    ui.add_space(12.0);
+    ui.add_space(6.0);
 
     card_frame(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(
-            RichText::new(tr(lang, "Core Stack", "التقنيات المستخدمة"))
-                .size(16.0)
-                .strong()
-                .color(p.text),
-        );
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new("Rust  •  eframe / egui (GPU)  •  Tokio  •  Axum  •  yt-dlp  •  FFmpeg")
-                .size(13.0)
-                .color(p.muted),
-        );
+        super::reading_row(ui, lang, 22.0, false, |ui| {
+            ui.label(
+                RichText::new(tr(lang, "Core Stack", "التقنيات المستخدمة"))
+                    .size(16.0)
+                    .strong()
+                    .color(p.text),
+            );
+        });
+        super::reading_row(ui, lang, 18.0, false, |ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "Rust  •  eframe / egui (GPU)  •  Tokio  •  Axum  •  yt-dlp  •  FFmpeg",
+                    )
+                    .size(13.0)
+                    .color(p.muted),
+                )
+                .wrap(),
+            );
+        });
     });
     restart
 }
@@ -83,34 +111,37 @@ fn about_card<R>(
     updates: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     card_frame(p)
-        .inner_margin(Margin::symmetric(24.0, 20.0))
+        .inner_margin(Margin::symmetric(20.0, 14.0))
         .show(ui, |ui| {
             let width = ui.available_width();
             ui.set_width(width);
-            if width < 700.0 {
+            if width < 590.0 {
                 app_identity(ui, p, lang);
                 ui.add_space(12.0);
                 return updates(ui);
             }
 
-            let rtl = lang == AppLanguage::Arabic;
-            let identity_column = usize::from(rtl);
-            ui.columns(2, |columns| {
-                app_identity(&mut columns[identity_column], p, lang);
-                let controls = &mut columns[1 - identity_column];
-                let align = if rtl { Align::Min } else { Align::Max };
-                let width = controls.available_width().min(344.0);
-                controls
-                    .with_layout(Layout::top_down(align), |ui| {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(width, 0.0),
-                            Layout::top_down(Align::Min),
-                            updates,
-                        )
-                        .inner
-                    })
-                    .inner
+            super::reading_row(ui, lang, 66.0, false, |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(204.0, 66.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(204.0);
+                        app_identity(ui, p, lang);
+                    },
+                );
+                ui.add_space(18.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(344.0, 66.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(344.0);
+                        updates(ui)
+                    },
+                )
+                .inner
             })
+            .inner
         })
         .inner
 }
@@ -296,7 +327,12 @@ mod tests {
             (find("AD-DM"), find("Update control"))
         };
         let (identity, updates) = positions(840.0, AppLanguage::Arabic);
-        assert!(updates.x < identity.x && (updates.y - identity.y).abs() < 32.0);
+        assert!(
+            updates.x < identity.x
+                && identity.x - updates.x < 350.0
+                && (updates.y - identity.y).abs() < 32.0,
+            "identity {identity:?}, updates {updates:?}"
+        );
         let (identity, updates) = positions(840.0, AppLanguage::English);
         assert!(updates.x > identity.x && (updates.y - identity.y).abs() < 32.0);
         let (identity, updates) = positions(620.0, AppLanguage::Arabic);
@@ -315,7 +351,7 @@ mod tests {
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(840.0, 300.0),
+                        egui::vec2(840.0, 220.0),
                     )),
                     events,
                     ..Default::default()

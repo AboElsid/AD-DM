@@ -79,6 +79,8 @@ impl ComposerState {
         }
         let mut open = self.open;
         let mut requests = Vec::new();
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 64.0).clamp(1.0, 480.0);
         egui::Window::new(
             RichText::new(tr(lang, "New download", "تحميل جديد"))
                 .size(17.0)
@@ -87,94 +89,97 @@ impl ComposerState {
         .id(egui::Id::new("new_download"))
         .open(&mut open)
         .collapsible(false)
-        .resizable(false)
-        .vscroll(true)
-        .max_height((ctx.screen_rect().height() - 90.0).max(220.0))
+        .auto_sized()
+        .default_width(width)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
         .frame(
             egui::Frame::window(&ctx.style())
                 .fill(p.card)
                 .rounding(10.0)
-                .inner_margin(Margin::same(20.0)),
+                .inner_margin(Margin::same(16.0)),
         )
         .show(ctx, |ui| {
-            ui.set_width(520.0);
-            segmented(
-                ui,
-                p,
-                &mut self.batch,
-                &[
-                    (false, tr(lang, "Single link", "رابط واحد")),
-                    (true, tr(lang, "Batch of links", "دفعة روابط")),
-                ],
-            );
-            ui.add_space(10.0);
-            super::super::reading_row(ui, lang, 30.0, false, |ui| {
-                if ui.button(tr(lang, "Paste link", "لصق الرابط")).clicked() {
-                    let pasted =
-                        arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text());
-                    if let Ok(pasted) = pasted {
-                        self.batch |= collect_batch_links(&pasted).len() > 1;
-                        self.input = pasted.trim().to_owned();
-                        self.focus_link = true;
+            ui.set_width(width);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, true])
+                .max_height((screen.height() - 96.0).max(1.0))
+                .show(ui, |ui| {
+                    segmented(
+                        ui,
+                        p,
+                        &mut self.batch,
+                        &[
+                            (false, tr(lang, "Single link", "رابط واحد")),
+                            (true, tr(lang, "Batch of links", "دفعة روابط")),
+                        ],
+                    );
+                    let label = if self.batch {
+                        tr(
+                            lang,
+                            "One HTTP(S) link per line, up to 100.",
+                            "رابط في كل سطر، حتى ١٠٠ رابط.",
+                        )
+                    } else {
+                        tr(lang, "Download URL", "رابط التحميل")
+                    };
+                    super::super::reading_row(ui, lang, 28.0, false, |ui| {
+                        ui.label(RichText::new(label).size(12.5).color(p.muted));
+                        if ui.button(tr(lang, "Paste link", "لصق الرابط")).clicked() {
+                            let pasted = arboard::Clipboard::new()
+                                .and_then(|mut clipboard| clipboard.get_text());
+                            if let Ok(pasted) = pasted {
+                                self.batch |= collect_batch_links(&pasted).len() > 1;
+                                self.input = pasted.trim().to_owned();
+                                self.focus_link = true;
+                            }
+                        }
+                    });
+                    let edit = if self.batch {
+                        egui::TextEdit::multiline(&mut self.input).desired_rows(7)
+                    } else {
+                        egui::TextEdit::singleline(&mut self.input)
+                    };
+                    let response = ui.add(edit.desired_width(f32::INFINITY).hint_text("https://"));
+                    if std::mem::take(&mut self.focus_link) {
+                        response.request_focus();
                     }
-                }
-            });
-            let label = if self.batch {
-                tr(
-                    lang,
-                    "One HTTP(S) link per line, up to 100.",
-                    "رابط في كل سطر، حتى ١٠٠ رابط.",
-                )
-            } else {
-                tr(lang, "Download URL", "رابط التحميل")
-            };
-            ui.label(RichText::new(label).size(12.5).color(p.muted));
-            let edit = if self.batch {
-                egui::TextEdit::multiline(&mut self.input).desired_rows(7)
-            } else {
-                egui::TextEdit::singleline(&mut self.input)
-            };
-            let response = ui.add(edit.desired_width(f32::INFINITY).hint_text("https://"));
-            if std::mem::take(&mut self.focus_link) {
-                response.request_focus();
-            }
 
-            ui.add_space(8.0);
-            if !self.batch {
-                self.media_options(ui, p, lang);
-            }
-            let links = collect_batch_links(&self.input);
-            let valid = if self.batch {
-                !links.is_empty() && links.len() <= MAX_BATCH_LINKS
-            } else {
-                links.len() == 1 && !self.input.trim().contains(['\r', '\n'])
-            };
-            if !valid && !self.input.trim().is_empty() {
-                ui.colored_label(
-                    p.danger,
-                    tr(
-                        lang,
-                        "Enter a valid HTTP(S) link or batch.",
-                        "أدخل رابط HTTP أو HTTPS صالحًا أو دفعة روابط.",
-                    ),
-                );
-            }
-            ui.add_space(12.0);
-            let label = tr(lang, "Add download", "إضافة التحميل");
-            let size = Vec2::new(ui.available_width(), 38.0);
-            let clicked = if valid {
-                gradient_button(ui, p, &label, size).clicked()
-            } else {
-                ghost_button(ui, p, &label, size, false);
-                false
-            };
-            let enter = !self.batch
-                && response.lost_focus()
-                && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if valid && (clicked || enter) {
-                requests = links.into_iter().map(|url| self.request(url)).collect();
-            }
+                    ui.add_space(8.0);
+                    if !self.batch {
+                        self.media_options(ui, p, lang);
+                    }
+                    let links = collect_batch_links(&self.input);
+                    let valid = if self.batch {
+                        !links.is_empty() && links.len() <= MAX_BATCH_LINKS
+                    } else {
+                        links.len() == 1 && !self.input.trim().contains(['\r', '\n'])
+                    };
+                    if !valid && !self.input.trim().is_empty() {
+                        ui.colored_label(
+                            p.danger,
+                            tr(
+                                lang,
+                                "Enter a valid HTTP(S) link or batch.",
+                                "أدخل رابط HTTP أو HTTPS صالحًا أو دفعة روابط.",
+                            ),
+                        );
+                    }
+                    ui.add_space(6.0);
+                    let label = tr(lang, "Add download", "إضافة التحميل");
+                    let size = Vec2::new(ui.available_width(), 38.0);
+                    let clicked = if valid {
+                        gradient_button(ui, p, &label, size).clicked()
+                    } else {
+                        ghost_button(ui, p, &label, size, false);
+                        false
+                    };
+                    let enter = !self.batch
+                        && response.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if valid && (clicked || enter) {
+                        requests = links.into_iter().map(|url| self.request(url)).collect();
+                    }
+                });
         });
         self.open = open;
         if !requests.is_empty() {
@@ -274,5 +279,89 @@ impl ComposerState {
             request.subtitles = mode == VIDEO && self.subtitles;
         }
         request
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composer_height_follows_batch_and_advanced_options() {
+        let ctx = egui::Context::default();
+        crate::ui::arabic::install_arabic_font(&ctx);
+        ctx.style_mut(|style| style.animation_time = 0.0);
+        let p = crate::ui::theme::palette(crate::models::AppTheme::OledRed);
+        let lang = AppLanguage::Arabic;
+        let mut composer = ComposerState::new("Best Available".to_owned());
+        composer.open("Best Available".to_owned());
+        let frame = |composer: &mut ComposerState, events| {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(840.0, 640.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    composer.show(ctx, p, lang);
+                },
+            );
+            let height = ctx
+                .memory(|memory| memory.area_rect(egui::Id::new("new_download")))
+                .unwrap()
+                .height();
+            let advanced = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text)
+                    if text.galley.text() == tr(lang, "Advanced options", "خيارات متقدمة") =>
+                {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            });
+            (height, advanced)
+        };
+        frame(&mut composer, vec![]);
+        let (single, advanced) = frame(&mut composer, vec![]);
+        let advanced = advanced.unwrap();
+        let click = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &mut composer,
+            vec![egui::Event::PointerMoved(advanced), click(advanced, true)],
+        );
+        frame(&mut composer, vec![click(advanced, false)]);
+        let (expanded, advanced) = frame(&mut composer, vec![]);
+        assert!(
+            expanded > single + 50.0,
+            "closed {single}, expanded {expanded}"
+        );
+        let advanced = advanced.unwrap();
+        frame(
+            &mut composer,
+            vec![egui::Event::PointerMoved(advanced), click(advanced, true)],
+        );
+        frame(&mut composer, vec![click(advanced, false)]);
+        let (collapsed, _) = frame(&mut composer, vec![]);
+        assert!(
+            (collapsed - single).abs() < 2.0,
+            "closed {single}, collapsed {collapsed}"
+        );
+        composer.batch = true;
+        let (batch, _) = frame(&mut composer, vec![]);
+        composer.batch = false;
+        let (single_again, _) = frame(&mut composer, vec![]);
+        assert!(single < 350.0, "Single-link dialog is {single} points tall");
+        assert!(batch > single + 30.0, "single {single}, batch {batch}");
+        assert!(
+            (single_again - single).abs() < 2.0,
+            "single {single}, reopened {single_again}"
+        );
     }
 }
