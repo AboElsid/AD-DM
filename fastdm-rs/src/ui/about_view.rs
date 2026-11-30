@@ -1,8 +1,8 @@
-use eframe::egui::{self, Margin, RichText, Shape};
+use eframe::egui::{self, Align, Layout, Margin, RichText};
 
 use crate::models::AppLanguage;
 use crate::ui::arabic::tr;
-use crate::ui::theme::{card_frame, gradient_shape, paint_logo, status_dot, Palette};
+use crate::ui::theme::{card_frame, paint_logo, status_dot, Palette};
 
 pub(super) fn scroll_page<R>(
     ui: &mut egui::Ui,
@@ -15,39 +15,13 @@ pub(super) fn scroll_page<R>(
         .show(ui, body)
 }
 
-pub fn render_about_view(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
-    let bg_idx = ui.painter().add(Shape::Noop);
-    let hero = egui::Frame::none()
-        .inner_margin(Margin::symmetric(28.0, 26.0))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                paint_logo(ui, p.accent, 56.0);
-                ui.add_space(14.0);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.label(RichText::new("AD-DM").size(24.0).strong().color(p.text));
-                    ui.label(
-                        RichText::new("DR.AD  •  AD Studio")
-                            .size(14.0)
-                            .strong()
-                            .color(p.accent),
-                    );
-                    ui.label(
-                        RichText::new(tr(
-                            lang,
-                            concat!("Version ", env!("CARGO_PKG_VERSION")),
-                            concat!("الإصدار ", env!("CARGO_PKG_VERSION")),
-                        ))
-                        .size(12.0)
-                        .color(p.muted),
-                    );
-                });
-            });
-        });
-    let rect = hero.response.rect;
-    ui.painter()
-        .set(bg_idx, gradient_shape(rect, 10.0, p.card, p.card));
+pub(super) fn render_about_view(
+    ui: &mut egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    updates: impl FnOnce(&mut egui::Ui) -> bool,
+) -> bool {
+    let restart = about_card(ui, p, lang, updates);
 
     ui.add_space(16.0);
 
@@ -99,6 +73,77 @@ pub fn render_about_view(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
                 .color(p.muted),
         );
     });
+    restart
+}
+
+fn about_card<R>(
+    ui: &mut egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    updates: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    card_frame(p)
+        .inner_margin(Margin::symmetric(24.0, 20.0))
+        .show(ui, |ui| {
+            let width = ui.available_width();
+            ui.set_width(width);
+            if width < 700.0 {
+                app_identity(ui, p, lang);
+                ui.add_space(12.0);
+                return updates(ui);
+            }
+
+            let rtl = lang == AppLanguage::Arabic;
+            let identity_column = usize::from(rtl);
+            ui.columns(2, |columns| {
+                app_identity(&mut columns[identity_column], p, lang);
+                let controls = &mut columns[1 - identity_column];
+                let align = if rtl { Align::Min } else { Align::Max };
+                let width = controls.available_width().min(344.0);
+                controls
+                    .with_layout(Layout::top_down(align), |ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width, 0.0),
+                            Layout::top_down(Align::Min),
+                            updates,
+                        )
+                        .inner
+                    })
+                    .inner
+            })
+        })
+        .inner
+}
+
+fn app_identity(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
+    let align = if lang == AppLanguage::Arabic {
+        Align::Max
+    } else {
+        Align::Min
+    };
+    super::reading_row(ui, lang, 64.0, false, |ui| {
+        paint_logo(ui, p.accent, 56.0);
+        ui.add_space(10.0);
+        ui.with_layout(Layout::top_down(align), |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.label(RichText::new("AD-DM").size(24.0).strong().color(p.text));
+            ui.label(
+                RichText::new("DR.AD  •  AD Studio")
+                    .size(14.0)
+                    .strong()
+                    .color(p.accent),
+            );
+            ui.label(
+                RichText::new(tr(
+                    lang,
+                    concat!("Version ", env!("CARGO_PKG_VERSION")),
+                    concat!("الإصدار ", env!("CARGO_PKG_VERSION")),
+                ))
+                .size(12.0)
+                .color(p.muted),
+            );
+        });
+    });
 }
 
 #[cfg(windows)]
@@ -112,121 +157,151 @@ pub(super) fn render_updates(
     use crate::app_update::{Status, RELEASES};
     use crate::ui::theme::gradient_button;
 
-    let result = card_frame(p)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let status = updater.status();
-            let (description, action) = match &status {
-                Status::Checking => (tr(lang, "Checking GitHub…", "جارٍ البحث عن تحديث…"), None),
-                Status::Current => (
-                    tr(
-                        lang,
-                        "You're using the latest version.",
-                        "أنت تستخدم أحدث إصدار.",
-                    ),
-                    Some(tr(lang, "Check for updates", "البحث عن تحديث")),
-                ),
-                Status::Available(offer) => (
-                    tr(
-                        lang,
-                        &format!("AD-DM {} is available.", offer.version),
-                        &format!("الإصدار {} متاح الآن.", offer.version),
-                    ),
-                    Some(tr(lang, "Download update", "تنزيل التحديث")),
-                ),
-                Status::Downloading { received, total } => (
-                    tr(
-                        lang,
-                        &format!("Downloading update · {}%", received * 100 / total),
-                        &format!("جارٍ تنزيل التحديث · {}%", received * 100 / total),
-                    ),
-                    None,
-                ),
-                Status::Ready(_) => (
-                    tr(
-                        lang,
-                        "The update is ready to install.",
-                        "التحديث جاهز للتثبيت.",
-                    ),
-                    Some(tr(lang, "Restart and update", "إعادة التشغيل والتحديث")),
-                ),
-                Status::Failed => (
-                    tr(
-                        lang,
-                        "Could not check or download the update.",
-                        "تعذّر البحث عن التحديث أو تنزيله.",
-                    ),
-                    Some(tr(lang, "Try again", "إعادة المحاولة")),
-                ),
-            };
-            super::reading_row(ui, lang, 28.0, false, |ui| {
-                ui.label(
-                    RichText::new(tr(lang, "App updates", "تحديثات البرنامج"))
-                        .size(17.0)
-                        .strong()
-                        .color(p.text),
-                );
-            });
-            super::reading_row(ui, lang, 26.0, false, |ui| {
-                ui.label(RichText::new(description).color(p.muted));
-            });
-            let notice_id = ui.make_persistent_id("app_update_notice");
-            let was_busy: Option<bool> = ui.data(|data| data.get_temp(notice_id));
-            let mut restart = false;
-            super::reading_row(ui, lang, 36.0, true, |ui| {
-                if let Some(label) = action {
-                    if gradient_button(ui, p, &label, egui::vec2(185.0, 36.0)).clicked() {
-                        match status {
-                            Status::Available(_) => updater.download(ui.ctx()),
-                            Status::Ready(_) => {
-                                let notice = match updater.install(manager) {
-                                    Ok(true) => {
-                                        restart = true;
-                                        None
-                                    }
-                                    Ok(false) => Some(true),
-                                    Err(error) => {
-                                        eprintln!("AD-DM update: {error:#}");
-                                        Some(false)
-                                    }
-                                };
-                                if let Some(notice) = notice {
-                                    ui.data_mut(|data| data.insert_temp(notice_id, notice));
-                                }
+    let status = updater.status();
+    let (description, action) = match &status {
+        Status::Checking => (tr(lang, "Checking GitHub…", "جارٍ البحث عن تحديث…"), None),
+        Status::Current => (
+            tr(
+                lang,
+                "You're using the latest version.",
+                "أنت تستخدم أحدث إصدار.",
+            ),
+            Some(tr(lang, "Check for updates", "البحث عن تحديث")),
+        ),
+        Status::Available(offer) => (
+            tr(
+                lang,
+                &format!("AD-DM {} is available.", offer.version),
+                &format!("الإصدار {} متاح الآن.", offer.version),
+            ),
+            Some(tr(lang, "Download update", "تنزيل التحديث")),
+        ),
+        Status::Downloading { received, total } => (
+            tr(
+                lang,
+                &format!("Downloading update · {}%", received * 100 / total),
+                &format!("جارٍ تنزيل التحديث · {}%", received * 100 / total),
+            ),
+            None,
+        ),
+        Status::Ready(_) => (
+            tr(
+                lang,
+                "The update is ready to install.",
+                "التحديث جاهز للتثبيت.",
+            ),
+            Some(tr(lang, "Restart and update", "إعادة التشغيل والتحديث")),
+        ),
+        Status::Failed => (
+            tr(
+                lang,
+                "Could not check or download the update.",
+                "تعذّر البحث عن التحديث أو تنزيله.",
+            ),
+            Some(tr(lang, "Try again", "إعادة المحاولة")),
+        ),
+    };
+    super::reading_row(ui, lang, 26.0, false, |ui| {
+        ui.label(RichText::new(description).color(p.muted));
+    });
+    let notice_id = ui.make_persistent_id("app_update_notice");
+    let was_busy: Option<bool> = ui.data(|data| data.get_temp(notice_id));
+    let mut restart = false;
+    super::reading_row(ui, lang, 36.0, true, |ui| {
+        if let Some(label) = action {
+            let width = ui.available_width().min(174.0);
+            if gradient_button(ui, p, &label, egui::vec2(width, 36.0)).clicked() {
+                match status {
+                    Status::Available(_) => updater.download(ui.ctx()),
+                    Status::Ready(_) => {
+                        let notice = match updater.install(manager) {
+                            Ok(true) => {
+                                restart = true;
+                                None
                             }
-                            _ => updater.check(ui.ctx()),
+                            Ok(false) => Some(true),
+                            Err(error) => {
+                                eprintln!("AD-DM update: {error:#}");
+                                Some(false)
+                            }
+                        };
+                        if let Some(notice) = notice {
+                            ui.data_mut(|data| data.insert_temp(notice_id, notice));
                         }
                     }
+                    _ => updater.check(ui.ctx()),
                 }
-                ui.hyperlink_to(tr(lang, "GitHub releases", "الإصدارات على GitHub"), RELEASES);
-            });
-            if let (Status::Ready(_), Some(busy)) = (status, was_busy) {
-                super::reading_row(ui, lang, 26.0, false, |ui| {
-                    ui.label(if busy {
-                        tr(
-                            lang,
-                            "Wait for active downloads to finish or pause them, then try again.",
-                            "أوقف التحميلات الجارية مؤقتًا أو انتظر اكتمالها ثم أعد المحاولة.",
-                        )
-                    } else {
-                        tr(
-                            lang,
-                            "Could not start the installer. You can get the update from GitHub.",
-                            "تعذّر بدء التحديث. يمكنك تنزيل الإصدار من GitHub.",
-                        )
-                    });
-                });
             }
-            restart
-        })
-        .inner;
-    ui.add_space(14.0);
-    result
+        }
+        ui.hyperlink_to(tr(lang, "GitHub releases", "الإصدارات على GitHub"), RELEASES);
+    });
+    if let (Status::Ready(_), Some(busy)) = (status, was_busy) {
+        super::reading_row(ui, lang, 26.0, false, |ui| {
+            ui.label(if busy {
+                tr(
+                    lang,
+                    "Wait for active downloads to finish or pause them, then try again.",
+                    "أوقف التحميلات الجارية مؤقتًا أو انتظر اكتمالها ثم أعد المحاولة.",
+                )
+            } else {
+                tr(
+                    lang,
+                    "Could not start the installer. You can get the update from GitHub.",
+                    "تعذّر بدء التحديث. يمكنك تنزيل الإصدار من GitHub.",
+                )
+            });
+        });
+    }
+    restart
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_controls_follow_the_app_identity_in_both_reading_directions() {
+        let p = crate::ui::theme::palette(crate::models::AppTheme::OledRed);
+        let positions = |width, lang| {
+            let ctx = egui::Context::default();
+            crate::ui::arabic::install_arabic_font(&ctx);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 300.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        about_card(ui, p, lang, |ui| {
+                            super::super::reading_row(ui, lang, 32.0, false, |ui| {
+                                ui.label("Update control");
+                            });
+                        });
+                    });
+                },
+            );
+            let find = |label| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            (find("AD-DM"), find("Update control"))
+        };
+        let (identity, updates) = positions(840.0, AppLanguage::Arabic);
+        assert!(updates.x < identity.x && (updates.y - identity.y).abs() < 32.0);
+        let (identity, updates) = positions(840.0, AppLanguage::English);
+        assert!(updates.x > identity.x && (updates.y - identity.y).abs() < 32.0);
+        let (identity, updates) = positions(620.0, AppLanguage::Arabic);
+        assert!(updates.y > identity.y + 50.0);
+    }
 
     #[test]
     fn mouse_wheel_reaches_about_footer_in_a_short_window() {
@@ -240,7 +315,7 @@ mod tests {
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(840.0, 480.0),
+                        egui::vec2(840.0, 300.0),
                     )),
                     events,
                     ..Default::default()
@@ -248,8 +323,10 @@ mod tests {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let out = scroll_page(ui, |ui| {
-                            ui.add_space(150.0); // Space occupied by the update card.
-                            render_about_view(ui, p, AppLanguage::Arabic);
+                            render_about_view(ui, p, AppLanguage::Arabic, |ui| {
+                                ui.label("Update available");
+                                false
+                            });
                             ui.min_rect().bottom()
                         });
                         measured = Some((

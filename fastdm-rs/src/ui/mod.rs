@@ -284,19 +284,29 @@ impl eframe::App for AdDmApp {
                     );
                 }
                 NavTab::About => {
-                    about_view::scroll_page(ui, |ui| {
-                        #[cfg(windows)]
-                        {
-                            apply_update = about_view::render_updates(
+                    let about = about_view::scroll_page(ui, |ui| {
+                        render_about_view(ui, p, self.settings.language, |ui| {
+                            #[cfg(windows)]
+                            return about_view::render_updates(
                                 ui,
                                 p,
                                 self.settings.language,
                                 &self.app_updater,
                                 &self.manager,
                             );
-                        }
-                        render_about_view(ui, p, self.settings.language);
+                            #[cfg(not(windows))]
+                            {
+                                let _ = ui;
+                                false
+                            }
+                        })
                     });
+                    #[cfg(windows)]
+                    {
+                        apply_update = about.inner;
+                    }
+                    #[cfg(not(windows))]
+                    let _ = about;
                 }
             });
         #[cfg(windows)]

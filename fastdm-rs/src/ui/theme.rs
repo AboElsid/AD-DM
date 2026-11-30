@@ -1,8 +1,7 @@
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::FRAC_PI_2;
 
 use eframe::egui::{
-    self, epaint::Mesh, Color32, FontId, Frame, Margin, Pos2, Rect, Response, Rounding, Sense,
-    Shape, Stroke, TextStyle, Vec2,
+    self, Color32, FontId, Frame, Margin, Response, Rounding, Sense, Stroke, TextStyle, Vec2,
 };
 
 use crate::models::AppTheme;
@@ -169,46 +168,6 @@ pub fn card_frame(p: Palette) -> Frame {
         .fill(p.card)
         .rounding(10.0)
         .inner_margin(Margin::same(16.0))
-}
-
-// ───────────────────────── gradients ─────────────────────────
-
-fn rounded_pts(rect: Rect, r: f32) -> Vec<Pos2> {
-    let r = r.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
-    let corners = [
-        (Pos2::new(rect.right() - r, rect.top() + r), -FRAC_PI_2),
-        (Pos2::new(rect.right() - r, rect.bottom() - r), 0.0),
-        (Pos2::new(rect.left() + r, rect.bottom() - r), FRAC_PI_2),
-        (Pos2::new(rect.left() + r, rect.top() + r), PI),
-    ];
-    let steps = 10;
-    let mut pts = Vec::with_capacity(4 * (steps + 1));
-    for (c, start) in corners {
-        for i in 0..=steps {
-            let a = start + FRAC_PI_2 * i as f32 / steps as f32;
-            pts.push(Pos2::new(c.x + r * a.cos(), c.y + r * a.sin()));
-        }
-    }
-    pts
-}
-
-/// Rounded rect filled with a left→right gradient. Returns a Shape so it can be
-/// reserved first and painted behind content (`painter.set(idx, shape)`).
-pub fn gradient_shape(rect: Rect, radius: f32, left: Color32, right: Color32) -> Shape {
-    let pts = rounded_pts(rect, radius);
-    let span = rect.width().max(1.0);
-    let col = |x: f32| mix(left, right, (x - rect.left()) / span);
-    let mut mesh = Mesh::default();
-    let center = rect.center();
-    mesh.colored_vertex(center, col(center.x));
-    for p in &pts {
-        mesh.colored_vertex(*p, col(p.x));
-    }
-    let n = pts.len() as u32;
-    for i in 0..n {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
-    }
-    Shape::mesh(mesh)
 }
 
 /// Primary action with a solid accent fill.
