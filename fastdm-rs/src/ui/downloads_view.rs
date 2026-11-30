@@ -12,6 +12,7 @@ use crate::ui::theme::{
 };
 
 mod composer;
+mod grabber;
 mod task_row;
 
 pub use composer::ComposerState;
@@ -55,6 +56,7 @@ pub struct QueueView {
     query: String,
     selected: HashSet<String>,
     detail: Option<String>,
+    grabber: grabber::SiteGrabber,
 }
 
 impl QueueView {
@@ -135,6 +137,9 @@ pub fn render_downloads_view(
         }
         #[cfg(windows)]
         super::completion_ui::queue_action_picker(ui, lang, manager);
+        if ghost_button(ui, p, &tr(lang, "Site grabber", "التقاط روابط الموقع"), Vec2::new(120.0, 32.0), true).clicked() {
+            view.grabber.open();
+        }
     });
     ui.add_space(12.0);
 
@@ -159,6 +164,9 @@ pub fn render_downloads_view(
         render_empty(ui, p, lang, tasks.is_empty());
     } else {
         render_table(ui, p, lang, &visible, view, manager);
+    }
+    if view.grabber.show(ui.ctx(), p, lang, manager, rt) {
+        view.show_all();
     }
     open_composer
 }

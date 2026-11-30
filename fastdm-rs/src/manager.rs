@@ -491,7 +491,7 @@ impl DownloadManager {
 
         let save_dir = if settings.auto_categorize {
             let category = if use_direct {
-                Category::from_filename(url_filename(&req.url))
+                Category::from_filename(req.filename_hint.as_deref().unwrap_or_else(|| url_filename(&req.url)))
             } else if req.mode == "Audio (MP3)" {
                 Category::Audio
             } else {
@@ -539,6 +539,7 @@ impl DownloadManager {
             priority: DownloadPriority::default(),
             integrity: Default::default(),
             requires_browser_session: false,
+            filename_hint: req.filename_hint,
         }
     }
 

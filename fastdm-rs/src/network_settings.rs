@@ -114,6 +114,17 @@ pub fn user_agent(value: &str) -> Result<&str, ()> {
     Ok(value)
 }
 
+pub fn client_builder(settings: &crate::models::AppSettings) -> Result<reqwest::ClientBuilder, ()> {
+    let builder = reqwest::Client::builder()
+        .user_agent(user_agent(&settings.custom_user_agent)?)
+        .connect_timeout(std::time::Duration::from_secs(20));
+    match settings.proxy.route()? {
+        ProxyRoute::System => Ok(builder),
+        ProxyRoute::Direct => Ok(builder.no_proxy()),
+        ProxyRoute::Manual(url) => Ok(builder.proxy(reqwest::Proxy::all(url).map_err(|_| ())?)),
+    }
+}
+
 pub fn ytdlp_proxy_input(proxy: &Url) -> String {
     // yt-dlp parses stdin configuration with POSIX shlex.
     format!("--proxy '{}'\n", proxy.as_str().replace('\'', "'\"'\"'"))

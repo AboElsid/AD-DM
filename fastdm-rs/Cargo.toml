@@ -21,6 +21,9 @@ anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 sha2 = "0.10"
 md-5 = "0.10"
+scraper = "0.24"
+regex = "1"
+percent-encoding = "2"
 
 [target.'cfg(windows)'.dependencies]
 base64 = "0.22"

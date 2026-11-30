@@ -16,6 +16,7 @@ mod link_refresh;
 mod notifications;
 mod server;
 mod scheduler;
+mod site_grabber;
 mod queue_store;
 mod ui;
 #[cfg(windows)]

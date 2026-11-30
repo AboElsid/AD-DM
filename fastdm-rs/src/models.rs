@@ -193,6 +193,8 @@ pub struct DownloadTask {
     pub integrity: crate::file_integrity::FileIntegrity,
     #[serde(default)]
     pub requires_browser_session: bool,
+    #[serde(default)]
+    pub filename_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -218,6 +220,8 @@ pub struct DownloadRequest {
     pub page_url: String,
     #[serde(skip)]
     pub extension_origin: String,
+    #[serde(skip)]
+    pub filename_hint: Option<String>,
     #[serde(default)]
     pub open_only: bool,
 }
@@ -281,6 +285,7 @@ impl Default for DownloadRequest {
             referer: String::new(),
             page_url: String::new(),
             extension_origin: String::new(),
+            filename_hint: None,
             open_only: false,
         }
     }

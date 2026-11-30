@@ -14,7 +14,7 @@ use crate::config::{format_bytes, safe_filename, url_filename};
 use crate::link_refresh::EXPIRED_STATUS;
 use crate::manager::DownloadManager;
 use crate::models::DownloadTask;
-use crate::network_settings::{self, ProxyRoute, INVALID_NETWORK_SETTINGS};
+use crate::network_settings::{self, INVALID_NETWORK_SETTINGS};
 
 pub async fn run_direct(
     manager: Arc<DownloadManager>,
@@ -36,14 +36,7 @@ pub async fn run_direct(
         return;
     }
     let client = (|| {
-        let builder = reqwest::Client::builder()
-            .user_agent(network_settings::user_agent(&settings.custom_user_agent)?)
-            .connect_timeout(Duration::from_secs(20));
-        let builder = match settings.proxy.route()? {
-            ProxyRoute::System => builder,
-            ProxyRoute::Direct => builder.no_proxy(),
-            ProxyRoute::Manual(url) => builder.proxy(reqwest::Proxy::all(url).map_err(|_| ())?),
-        };
+        let builder = network_settings::client_builder(&settings)?;
         let builder = if let Some(scope) = browser_session.clone() {
             builder.referer(false).redirect(reqwest::redirect::Policy::custom(move |attempt| {
                 if attempt.previous().len() >= 10 || !scope.allows(attempt.url()) {
@@ -65,7 +58,10 @@ pub async fn run_direct(
         return;
     };
 
-    let fname = safe_filename(url_filename(&task.url));
+    let fname = task.filename_hint.as_deref()
+        .filter(|name| crate::categories::valid_component(name))
+        .map(str::to_owned)
+        .unwrap_or_else(|| safe_filename(url_filename(&task.url)));
     let destination = PathBuf::from(&task.save_dir);
     let part_path = destination.join(format!(".{}.fastdm.part", task.id));
     if let Err(error) = tokio::fs::create_dir_all(&destination).await {
