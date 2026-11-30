@@ -66,6 +66,10 @@ pub struct DownloadTask {
     pub badge: String,
     pub state: String, // "running" | "paused" | "done" | "error"
     pub progress: f64,
+    #[serde(skip)]
+    pub speed_bytes_per_sec: Option<u64>,
+    #[serde(skip)]
+    pub eta_seconds: Option<u64>,
     pub status: String,
     pub save_dir: String,
     #[serde(default = "default_mode")]
@@ -84,9 +88,11 @@ pub struct DownloadTask {
     pub referer: String,
     #[serde(default)]
     pub file_path: String,
+    #[serde(default = "legacy_partial_default")]
+    pub legacy_partial: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DownloadRequest {
     pub url: String,
     #[serde(default = "default_mode")]
@@ -107,6 +113,10 @@ pub struct DownloadRequest {
     pub referer: String,
     #[serde(default)]
     pub open_only: bool,
+}
+
+fn legacy_partial_default() -> bool {
+    true
 }
 
 fn default_mode() -> String {
@@ -132,4 +142,37 @@ pub struct StateResponse {
     pub download_dir: String,
     pub pending_url: String,
     pub tasks: Vec<DownloadTask>,
+}
+
+pub const MAX_BATCH_LINKS: usize = 100;
+
+pub fn collect_batch_links(input: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    input.lines().map(str::trim)
+        .filter_map(|line| reqwest::Url::parse(line).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
+        .map(|mut url| {
+            url.set_fragment(None);
+            url.to_string()
+        })
+        .filter(|url| seen.insert(url.clone()))
+        .take(MAX_BATCH_LINKS + 1)
+        .collect()
+}
+
+impl Default for DownloadRequest {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            mode: default_mode(),
+            quality: default_quality(),
+            trim_start: String::new(),
+            trim_end: String::new(),
+            subtitles: false,
+            playlist: false,
+            title: String::new(),
+            referer: String::new(),
+            open_only: false,
+        }
+    }
 }

@@ -40,6 +40,11 @@ chrome.runtime.onInstalled.addListener(() => {
       contexts: ["link", "video", "audio", "page"]
     });
     chrome.contextMenus.create({
+      id: "fastdm-batch",
+      title: "Queue selected links in AD-DM",
+      contexts: ["selection"]
+    });
+    chrome.contextMenus.create({
       id: "fastdm-mp3",
       title: "Download Audio (MP3) with AD-DM",
       contexts: ["link", "video", "audio", "page"]
@@ -161,6 +166,29 @@ async function sendToAdDm(payload) {
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === "fastdm-batch") {
+    const links = (info.selectionText || "").match(/https?:\/\/[^\s<>"']+/gi) || [];
+    let message;
+    try {
+      const response = await fetch(`${BRIDGE_URL}/api/batch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ links: links.join("\n") })
+      });
+      if (!response.ok) throw new Error("Select between 1 and 100 unique HTTP(S) links.");
+      const result = await response.json();
+      message = `Queued ${result.ids.length} links in AD-DM`;
+    } catch (error) {
+      message = error instanceof TypeError ? "Open AD-DM and try again" : error.message;
+    }
+    if (tab?.id) {
+      const ok = message.startsWith("Queued");
+      await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: ok ? "#167a42" : "#bc3434" });
+      await chrome.action.setBadgeText({ tabId: tab.id, text: ok ? "OK" : "!" });
+      await chrome.action.setTitle({ tabId: tab.id, title: message });
+    }
+    return;
+  }
   const url = info.linkUrl || info.srcUrl || info.pageUrl || tab?.url;
   if (!url) return;
   const isMp3 = info.menuItemId === "fastdm-mp3";

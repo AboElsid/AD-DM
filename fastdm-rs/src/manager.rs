@@ -7,11 +7,18 @@ use std::sync::{
 
 use uuid::Uuid;
 
+use crate::queue_store::QueueStore;
+
+const MAX_ACTIVE_DOWNLOADS: usize = 3;
+
 use crate::config::{is_media_url, DIRECT_EXTENSIONS};
 use crate::engines::{direct::run_direct, media::run_media};
 use crate::models::{AppSettings, DownloadRequest, DownloadTask, StateResponse};
 
 fn app_config_dir() -> PathBuf {
+    if let Some(path) = std::env::var_os("AD_DM_DATA_DIR").filter(|value| !value.is_empty()) {
+        return PathBuf::from(path);
+    }
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("AD-DM")
@@ -21,13 +28,12 @@ fn settings_path() -> PathBuf {
     app_config_dir().join("settings.json")
 }
 
-fn tasks_path() -> PathBuf {
-    app_config_dir().join("tasks.json")
-}
-
 pub struct DownloadManager {
     settings: Mutex<AppSettings>,
+    store: Mutex<QueueStore>,
+    dispatch_lock: Mutex<()>,
     pending_url: Mutex<String>,
+    show_window: AtomicBool,
     tasks: Mutex<Vec<DownloadTask>>,
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pause_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -35,32 +41,31 @@ pub struct DownloadManager {
 }
 
 impl DownloadManager {
-    pub fn new() -> Self {
+    pub fn new() -> anyhow::Result<Self> {
         let loaded_settings = std::fs::read_to_string(settings_path())
             .ok()
             .and_then(|s| serde_json::from_str::<AppSettings>(&s).ok())
             .unwrap_or_default();
 
-        let mut loaded_tasks = std::fs::read_to_string(tasks_path())
-            .ok()
-            .and_then(|s| serde_json::from_str::<Vec<DownloadTask>>(&s).ok())
-            .unwrap_or_default();
-
-        for t in &mut loaded_tasks {
-            if t.state == "running" {
-                t.state = "paused".to_string();
-                t.status = "Paused (recovered after restart — click Resume)".to_string();
+        let (store, mut loaded_tasks) = QueueStore::open(&app_config_dir())?;
+        for task in &mut loaded_tasks {
+            if task.state == "running" {
+                task.state = "queued".into();
+                task.status = "Queued after restart".into();
             }
         }
 
-        Self {
+        Ok(Self {
+            store: Mutex::new(store),
+            dispatch_lock: Mutex::new(()),
             settings: Mutex::new(loaded_settings),
             pending_url: Mutex::new(String::new()),
+            show_window: AtomicBool::new(false),
             tasks: Mutex::new(loaded_tasks),
             cancels: Mutex::new(HashMap::new()),
             pause_flags: Mutex::new(HashMap::new()),
             live_ext: Mutex::new(None),
-        }
+        })
     }
 
     pub fn mark_extension_seen(&self, browser: String, version: String) {
@@ -72,13 +77,9 @@ impl DownloadManager {
     }
 
     pub fn persist_tasks(&self) {
-        let tasks = self.tasks.lock().unwrap().clone();
-        let path = tasks_path();
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&tasks) {
-            let _ = std::fs::write(path, json);
+        let tasks = self.tasks.lock().unwrap();
+        if let Err(error) = self.store.lock().unwrap().save(&tasks) {
+            eprintln!("Could not save download queue: {error}");
         }
     }
 
@@ -98,9 +99,16 @@ impl DownloadManager {
     }
 
     pub fn get_state(&self) -> StateResponse {
+        let pending = std::mem::take(&mut *self.pending_url.lock().unwrap());
+        self.state_with_pending(pending)
+    }
+
+    pub fn queue_state(&self) -> StateResponse {
+        self.state_with_pending(String::new())
+    }
+
+    fn state_with_pending(&self, pending: String) -> StateResponse {
         let dir = self.get_download_dir();
-        let mut pending_guard = self.pending_url.lock().unwrap();
-        let pending = std::mem::take(&mut *pending_guard);
         let mut tasks = self.tasks.lock().unwrap().clone();
         tasks.reverse();
         StateResponse {
@@ -110,8 +118,19 @@ impl DownloadManager {
         }
     }
 
+    pub fn request_window(&self) {
+        self.show_window.store(true, Ordering::Release);
+        #[cfg(windows)]
+        crate::ui::show_native_window();
+    }
+
+    pub fn take_window_request(&self) -> bool {
+        self.show_window.swap(false, Ordering::AcqRel)
+    }
+
     pub fn set_pending_url(&self, url: String) {
         *self.pending_url.lock().unwrap() = url;
+        self.request_window();
     }
 
     pub fn get_download_dir(&self) -> String {
@@ -137,6 +156,10 @@ impl DownloadManager {
                 let prev = t.state.clone();
                 f(t);
                 if t.state != prev {
+                    if t.state != "running" {
+                        t.speed_bytes_per_sec = None;
+                        t.eta_seconds = None;
+                    }
                     state_changed = true;
                 }
             }
@@ -147,76 +170,88 @@ impl DownloadManager {
     }
 
     pub fn pause_task(&self, id: &str) {
+        let _dispatch = self.dispatch_lock.lock().unwrap();
         if let Some(flag) = self.pause_flags.lock().unwrap().get(id) {
             flag.store(true, Ordering::Relaxed);
+        } else {
+            self.update_task(id, |task| {
+                if task.state == "queued" {
+                    task.state = "paused".into();
+                    task.status = "Paused".into();
+                }
+            });
         }
     }
 
     pub fn cancel_task(&self, id: &str) {
+        let _dispatch = self.dispatch_lock.lock().unwrap();
         if let Some(flag) = self.cancels.lock().unwrap().get(id) {
             flag.store(true, Ordering::Relaxed);
+        } else {
+            self.update_task(id, |task| {
+                if task.state == "queued" {
+                    task.state = "error".into();
+                    task.status = "Cancelled".into();
+                }
+            });
         }
     }
 
     pub fn remove_task(&self, id: &str) {
+        let _dispatch = self.dispatch_lock.lock().unwrap();
+        if self.cancels.lock().unwrap().contains_key(id) {
+            return;
+        }
         self.tasks.lock().unwrap().retain(|t| t.id != id);
-        self.cancels.lock().unwrap().remove(id);
-        self.pause_flags.lock().unwrap().remove(id);
         self.persist_tasks();
     }
 
-    pub fn pause_all(&self) {
-        let running_ids: Vec<String> = self
-            .tasks
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|t| t.state == "running")
-            .map(|t| t.id.clone())
-            .collect();
-        for id in running_ids {
-            self.pause_task(&id);
+    pub fn pause_selected(&self, selected: &std::collections::HashSet<String>) {
+        for id in selected {
+            self.pause_task(id);
         }
     }
 
-    pub fn resume_all(self: &Arc<Self>) {
-        let paused_ids: Vec<String> = self
-            .tasks
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|t| t.state == "paused")
-            .map(|t| t.id.clone())
-            .collect();
-        for id in paused_ids {
-            self.resume_task(&id);
+    pub fn resume_selected(self: &Arc<Self>, selected: &std::collections::HashSet<String>) {
+        let mut changed = false;
+        for task in self.tasks.lock().unwrap().iter_mut() {
+            if selected.contains(&task.id) && matches!(task.state.as_str(), "paused" | "error") {
+                task.state = "queued".into();
+                task.status = "Queued".into();
+                changed = true;
+            }
         }
+        if changed {
+            self.persist_tasks();
+            self.dispatch();
+        }
+    }
+
+    pub fn clear_completed(&self) {
+        self.tasks.lock().unwrap().retain(|task| task.state != "done");
+        self.persist_tasks();
     }
 
     pub fn clear_finished(&self) {
-        self.tasks.lock().unwrap().retain(|t| t.state == "running" || t.state == "paused");
+        self.tasks.lock().unwrap().retain(|t| matches!(t.state.as_str(), "running" | "paused" | "queued"));
         self.persist_tasks();
     }
 
-    pub fn resume_task(self: &Arc<Self>, id: &str) {
-        let task_opt = {
-            let mut tasks = self.tasks.lock().unwrap();
-            if let Some(t) = tasks.iter_mut().find(|t| t.id == id) {
-                t.state = "running".into();
-                t.status = "Resuming from saved position...".into();
-                Some(t.clone())
-            } else {
-                None
-            }
-        };
-        if let Some(task) = task_opt {
-            self.persist_tasks();
-            self.spawn_worker(task);
-        }
+    pub fn enqueue(self: &Arc<Self>, req: DownloadRequest) -> String {
+        self.enqueue_batch(vec![req]).pop().unwrap()
     }
 
-    pub fn enqueue(self: &Arc<Self>, req: DownloadRequest) -> String {
-        let id = Uuid::new_v4().to_string()[..10].to_string();
+    pub fn enqueue_batch(self: &Arc<Self>, requests: Vec<DownloadRequest>) -> Vec<String> {
+        let tasks: Vec<_> = requests.into_iter().map(|req| self.make_task(req)).collect();
+        let ids = tasks.iter().map(|task| task.id.clone()).collect();
+        self.tasks.lock().unwrap().extend(tasks);
+        self.persist_tasks();
+        self.dispatch();
+        ids
+    }
+
+    fn make_task(&self, req: DownloadRequest) -> DownloadTask {
+        let id = Uuid::new_v4().to_string();
         let low = req.url.to_lowercase();
         let is_hls_or_dash = low.contains(".m3u8") || low.contains(".mpd");
         let use_direct = req.mode == "Direct File (8x)"
@@ -236,14 +271,16 @@ impl DownloadManager {
         };
 
         let save_dir = self.get_download_dir();
-        let task = DownloadTask {
-            id: id.clone(),
+        DownloadTask {
+            id,
             url: req.url,
             title: if req.title.is_empty() { "Fetching...".to_string() } else { req.title },
             badge,
-            state: "running".into(),
+            state: "queued".into(),
             progress: 0.0,
-            status: "Starting...".into(),
+            speed_bytes_per_sec: None,
+            eta_seconds: None,
+            status: "Queued".into(),
             save_dir,
             mode: req.mode,
             quality: req.quality,
@@ -253,12 +290,30 @@ impl DownloadManager {
             playlist: req.playlist,
             referer: req.referer,
             file_path: String::new(),
-        };
+            legacy_partial: false,
+        }
+    }
 
-        self.tasks.lock().unwrap().push(task.clone());
-        self.persist_tasks();
-        self.spawn_worker(task);
-        id
+    pub fn dispatch(self: &Arc<Self>) {
+        let _dispatch = self.dispatch_lock.lock().unwrap();
+        let active = self.cancels.lock().unwrap();
+        let slots = MAX_ACTIVE_DOWNLOADS.saturating_sub(active.len());
+        let ready: Vec<_> = self.tasks.lock().unwrap().iter_mut()
+            .filter(|task| task.state == "queued" && !active.contains_key(&task.id))
+            .take(slots)
+            .map(|task| {
+                task.state = "running".into();
+                task.status = "Starting...".into();
+                task.clone()
+            })
+            .collect();
+        drop(active);
+        if !ready.is_empty() {
+            self.persist_tasks();
+        }
+        for task in ready {
+            self.spawn_worker(task);
+        }
     }
 
     fn spawn_worker(self: &Arc<Self>, task: DownloadTask) {
@@ -269,14 +324,28 @@ impl DownloadManager {
 
         let mgr = Arc::clone(self);
         let use_direct = task.badge == "DIRECT RUST";
-        if use_direct {
-            tokio::spawn(async move {
-                run_direct(mgr, task, cancel, pause).await;
+        tokio::spawn(async move {
+            let id = task.id.clone();
+            let worker_manager = Arc::clone(&mgr);
+            let worker = tokio::spawn(async move {
+                if use_direct {
+                    run_direct(worker_manager, task, cancel, pause).await;
+                } else {
+                    run_media(worker_manager, task, cancel, pause).await;
+                }
             });
-        } else {
-            tokio::spawn(async move {
-                run_media(mgr, task, cancel, pause).await;
-            });
-        }
+            if worker.await.is_err() {
+                mgr.update_task(&id, |task| {
+                    task.state = "error".into();
+                    task.status = "Download worker stopped unexpectedly".into();
+                });
+            }
+            {
+                let _dispatch = mgr.dispatch_lock.lock().unwrap();
+                mgr.cancels.lock().unwrap().remove(&id);
+                mgr.pause_flags.lock().unwrap().remove(&id);
+            }
+            mgr.dispatch();
+        });
     }
 }

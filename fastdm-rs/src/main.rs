@@ -6,6 +6,7 @@ mod extension_detect;
 mod manager;
 mod models;
 mod server;
+mod queue_store;
 mod ui;
 
 use std::sync::Arc;
@@ -17,40 +18,74 @@ use crate::manager::DownloadManager;
 use crate::server::routes::build_router;
 use crate::ui::AdDmApp;
 
+/// App icon: same look as `paint_logo` (rounded accent square + white download arrow),
+/// rendered with anti-aliasing at 64x64 so it stays crisp on the taskbar, window and tray.
 fn build_app_icon() -> eframe::egui::IconData {
-    let size = 32usize;
-    let mut rgba = vec![0u8; size * size * 4];
-    for y in 0..size {
-        for x in 0..size {
-            let idx = (y * size + x) * 4;
-            let dx = if x < 6 { 6 - x } else if x >= size - 6 { x - (size - 7) } else { 0 };
-            let dy = if y < 6 { 6 - y } else if y >= size - 6 { y - (size - 7) } else { 0 };
-            if dx * dx + dy * dy > 36 {
+    const N: usize = 64;
+    let n = N as f32;
+    let s = n / 32.0;
+    let half = n / 2.0;
+
+    // accent (38,132,235): lighter on the left, darker on the right, like paint_logo.
+    let accent = [38.0_f32, 132.0, 235.0];
+    let left = accent.map(|c| c + (255.0 - c) * 0.18);
+    let right = accent.map(|c| c * (1.0 - 0.22));
+
+    let seg = |ax: f32, ay: f32, bx: f32, by: f32| {
+        ((half + ax * s, half + ay * s), (half + bx * s, half + by * s))
+    };
+    let segments = [
+        seg(0.0, -8.0, 0.0, 4.5),   // shaft
+        seg(-6.0, -1.5, 0.0, 5.0),  // head, left
+        seg(6.0, -1.5, 0.0, 5.0),   // head, right
+        seg(-7.0, 10.0, 7.0, 10.0), // base
+    ];
+    let half_width = (2.6 * s).max(1.5) / 2.0;
+
+    let dist_to_segment = |p: (f32, f32), a: (f32, f32), b: (f32, f32)| {
+        let (abx, aby) = (b.0 - a.0, b.1 - a.1);
+        let t = (((p.0 - a.0) * abx + (p.1 - a.1) * aby) / (abx * abx + aby * aby)).clamp(0.0, 1.0);
+        let (dx, dy) = (p.0 - a.0 - abx * t, p.1 - a.1 - aby * t);
+        (dx * dx + dy * dy).sqrt()
+    };
+
+    let box_half = half - 1.0;
+    let radius = n * 0.22;
+    let mut rgba = vec![0u8; N * N * 4];
+    for y in 0..N {
+        for x in 0..N {
+            let p = (x as f32 + 0.5, y as f32 + 0.5);
+
+            // rounded-square coverage
+            let qx = (p.0 - half).abs() - (box_half - radius);
+            let qy = (p.1 - half).abs() - (box_half - radius);
+            let sdf = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius;
+            let alpha = (0.5 - sdf).clamp(0.0, 1.0);
+            if alpha <= 0.0 {
                 continue;
             }
-            let t = y as f32 / size as f32;
-            let mut r = (14.0 + 18.0 * (1.0 - t)) as u8;
-            let mut g = (118.0 + 50.0 * (1.0 - t)) as u8;
-            let mut b = (212.0 + 35.0 * (1.0 - t)) as u8;
 
-            let in_shaft = (14..=17).contains(&x) && (7..=19).contains(&y);
-            let in_head = (16..=22).contains(&y) && ((x as isize - 15).abs() <= (22 - y as isize));
-            let in_tray = (8..=23).contains(&x) && (24..=26).contains(&y);
-            if in_shaft || in_head || in_tray {
-                r = 255;
-                g = 255;
-                b = 255;
+            // arrow coverage
+            let mut arrow = 0.0_f32;
+            for (a, b) in segments {
+                let d = dist_to_segment(p, a, b) - half_width;
+                arrow = arrow.max((0.5 - d).clamp(0.0, 1.0));
             }
-            rgba[idx] = r;
-            rgba[idx + 1] = g;
-            rgba[idx + 2] = b;
-            rgba[idx + 3] = 255;
+
+            let t = p.0 / n;
+            let idx = (y * N + x) * 4;
+            for c in 0..3 {
+                let base = left[c] + (right[c] - left[c]) * t;
+                let v = base + (255.0 - base) * arrow;
+                rgba[idx + c] = v.round().clamp(0.0, 255.0) as u8;
+            }
+            rgba[idx + 3] = (alpha * 255.0).round() as u8;
         }
     }
     eframe::egui::IconData {
         rgba,
-        width: size as u32,
-        height: size as u32,
+        width: N as u32,
+        height: N as u32,
     }
 }
 
@@ -77,7 +112,7 @@ fn parse_protocol_arg(arg: &str) -> Option<crate::models::DownloadRequest> {
             }
         }
     }
-    if url.is_empty() {
+    if crate::models::collect_batch_links(&url).len() != 1 || url.contains(['\r', '\n']) {
         return None;
     }
     Some(crate::models::DownloadRequest {
@@ -122,9 +157,30 @@ fn main() {
     let rt = tokio::runtime::Runtime::new().expect("Tokio runtime failed");
     let rt_handle = rt.handle().clone();
 
-    let manager = Arc::new(DownloadManager::new());
+    let addr = format!("{}:{}", BRIDGE_HOST, BRIDGE_PORT);
+    let listener = std::net::TcpListener::bind(&addr);
+    let arg = std::env::args().nth(1);
+    let headless = arg.as_deref() == Some("--headless");
+    let Ok(listener) = listener else {
+        let _ = rt.block_on(async {
+            let client = reqwest::Client::new();
+            let request = if let Some(req) = arg.as_deref().and_then(parse_protocol_arg) {
+                client.post(format!("http://{addr}/download")).json(&req)
+            } else {
+                client.post(format!("http://{addr}/api/show"))
+            };
+            request.timeout(std::time::Duration::from_secs(2)).send().await
+        });
+        return;
+    };
+    listener.set_nonblocking(true).expect("Configure local bridge");
+    let manager = Arc::new(DownloadManager::new().expect("Open download queue"));
+    {
+        let _guard = rt_handle.enter();
+        manager.dispatch();
+    }
 
-    if let Some(arg) = std::env::args().nth(1) {
+    if let Some(arg) = arg {
         if let Some(req) = parse_protocol_arg(&arg) {
             let _guard = rt_handle.enter();
             if req.open_only {
@@ -138,11 +194,15 @@ fn main() {
     let router = build_router(Arc::clone(&manager));
 
     rt.spawn(async move {
-        let addr = format!("{}:{}", BRIDGE_HOST, BRIDGE_PORT);
-        if let Ok(listener) = tokio::net::TcpListener::bind(&addr).await {
+        if let Ok(listener) = tokio::net::TcpListener::from_std(listener) {
             let _ = axum::serve(listener, router).await;
         }
     });
+
+    if headless {
+        rt.block_on(std::future::pending::<()>());
+        return;
+    }
 
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()

@@ -1,4 +1,9 @@
-use eframe::egui::{self, Color32, FontId, Frame, Margin, Rounding, Stroke, TextStyle};
+use std::f32::consts::{FRAC_PI_2, PI};
+
+use eframe::egui::{
+    self, epaint::Mesh, Color32, FontId, Frame, Margin, Pos2, Rect, Response, Rounding, Sense,
+    Shape, Stroke, TextStyle, Vec2,
+};
 
 use crate::models::AppTheme;
 
@@ -13,6 +18,8 @@ pub struct Palette {
     pub text: Color32,
     pub muted: Color32,
     pub accent: Color32,
+    /// second stop of the signature gradient
+    pub accent2: Color32,
     pub accent_btn: Color32,
     pub success: Color32,
     pub danger: Color32,
@@ -21,46 +28,52 @@ pub struct Palette {
 
 pub fn palette(theme: AppTheme) -> Palette {
     match theme {
+        // Fluent dark
         AppTheme::OledBlack => Palette {
-            bg: Color32::from_rgb(8, 8, 10),
-            sidebar: Color32::from_rgb(3, 3, 5),
-            card: Color32::from_rgb(18, 18, 22),
-            card_hover: Color32::from_rgb(26, 26, 32),
-            card_border: Color32::from_rgb(36, 36, 44),
-            input_bg: Color32::from_rgb(4, 4, 6),
-            text: Color32::WHITE,
-            muted: Color32::from_rgb(140, 140, 152),
-            accent: Color32::from_rgb(56, 189, 248),
-            accent_btn: Color32::from_rgb(2, 132, 199),
-            success: Color32::from_rgb(74, 222, 128),
-            danger: Color32::from_rgb(248, 113, 113),
-            nav_active: Color32::from_rgb(26, 26, 32),
+            bg: Color32::from_rgb(28, 28, 30),
+            sidebar: Color32::from_rgb(32, 32, 34),
+            card: Color32::from_rgb(40, 40, 43),
+            card_hover: Color32::from_rgb(50, 50, 54),
+            card_border: Color32::from_rgb(58, 58, 63),
+            input_bg: Color32::from_rgb(24, 24, 26),
+            text: Color32::from_rgb(244, 244, 245),
+            muted: Color32::from_rgb(158, 158, 166),
+            accent: Color32::from_rgb(38, 132, 235),
+            accent2: Color32::from_rgb(38, 132, 235),
+            accent_btn: Color32::from_rgb(0, 110, 205),
+            success: Color32::from_rgb(76, 194, 120),
+            danger: Color32::from_rgb(240, 100, 100),
+            nav_active: Color32::from_rgb(56, 56, 61),
         },
+        // True black
         AppTheme::OledRed => Palette {
-            bg: Color32::from_rgb(8, 6, 7),
-            sidebar: Color32::from_rgb(4, 2, 3),
-            card: Color32::from_rgb(20, 14, 16),
-            card_hover: Color32::from_rgb(30, 20, 23),
-            card_border: Color32::from_rgb(48, 28, 34),
-            input_bg: Color32::from_rgb(5, 3, 4),
-            text: Color32::WHITE,
-            muted: Color32::from_rgb(156, 136, 142),
-            accent: Color32::from_rgb(255, 59, 92),
-            accent_btn: Color32::from_rgb(220, 38, 68),
-            success: Color32::from_rgb(74, 222, 128),
-            danger: Color32::from_rgb(255, 92, 112),
-            nav_active: Color32::from_rgb(34, 18, 22),
+            bg: Color32::from_rgb(0, 0, 0),
+            sidebar: Color32::from_rgb(10, 10, 10),
+            card: Color32::from_rgb(20, 20, 20),
+            card_hover: Color32::from_rgb(30, 30, 30),
+            card_border: Color32::from_rgb(44, 44, 44),
+            input_bg: Color32::from_rgb(10, 10, 10),
+            text: Color32::from_rgb(244, 244, 244),
+            muted: Color32::from_rgb(150, 150, 150),
+            accent: Color32::from_rgb(225, 60, 60),
+            accent2: Color32::from_rgb(225, 60, 60),
+            accent_btn: Color32::from_rgb(200, 40, 40),
+            success: Color32::from_rgb(76, 194, 120),
+            danger: Color32::from_rgb(255, 110, 110),
+            nav_active: Color32::from_rgb(40, 40, 40),
         },
+        // Fluent light
         AppTheme::LightFluent => Palette {
             bg: Color32::from_rgb(243, 243, 243),
-            sidebar: Color32::from_rgb(234, 234, 236),
-            card: Color32::from_rgb(253, 253, 253),
-            card_hover: Color32::from_rgb(246, 246, 248),
-            card_border: Color32::from_rgb(222, 222, 226),
+            sidebar: Color32::from_rgb(235, 235, 237),
+            card: Color32::from_rgb(255, 255, 255),
+            card_hover: Color32::from_rgb(247, 247, 248),
+            card_border: Color32::from_rgb(224, 224, 228),
             input_bg: Color32::WHITE,
-            text: Color32::from_rgb(24, 24, 24),
-            muted: Color32::from_rgb(104, 104, 110),
+            text: Color32::from_rgb(26, 26, 28),
+            muted: Color32::from_rgb(100, 100, 108),
             accent: Color32::from_rgb(0, 103, 192),
+            accent2: Color32::from_rgb(0, 103, 192),
             accent_btn: Color32::from_rgb(0, 103, 192),
             success: Color32::from_rgb(15, 123, 15),
             danger: Color32::from_rgb(196, 43, 28),
@@ -73,20 +86,25 @@ pub fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
     let p = palette(theme);
     let light = theme == AppTheme::LightFluent;
 
-    let mut visuals = if light {
-        egui::Visuals::light()
-    } else {
-        egui::Visuals::dark()
-    };
-    visuals.window_fill = p.bg;
+    let mut visuals = if light { egui::Visuals::light() } else { egui::Visuals::dark() };
+    visuals.window_fill = p.card;
     visuals.panel_fill = p.bg;
     visuals.faint_bg_color = p.card;
     visuals.extreme_bg_color = p.input_bg;
     visuals.window_rounding = Rounding::same(10.0);
     visuals.window_stroke = Stroke::new(1.0_f32, p.card_border);
+    visuals.window_shadow = egui::epaint::Shadow {
+        offset: egui::vec2(0.0, 12.0),
+        blur: 40.0,
+        spread: 0.0,
+        color: Color32::from_black_alpha(if light { 40 } else { 140 }),
+    };
+    visuals.popup_shadow = visuals.window_shadow;
     visuals.hyperlink_color = p.accent;
+    visuals.slider_trailing_fill = true;
 
-    let r = Rounding::same(7.0);
+    let r = Rounding::same(6.0);
+    let inactive_fill = if light { p.card } else { p.card_hover };
 
     visuals.widgets.noninteractive.bg_fill = p.card;
     visuals.widgets.noninteractive.weak_bg_fill = p.card;
@@ -94,20 +112,15 @@ pub fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
     visuals.widgets.noninteractive.rounding = r;
 
-    visuals.slider_trailing_fill = true;
-
-    let inactive_fill = if light { p.card } else { Color32::from_rgb(44, 44, 52) };
-    let inactive_stroke = if light { p.card_border } else { with_alpha(p.muted, 145) };
-
     visuals.widgets.inactive.bg_fill = inactive_fill;
-    visuals.widgets.inactive.weak_bg_fill = p.card;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, inactive_stroke);
+    visuals.widgets.inactive.weak_bg_fill = inactive_fill;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.card_border);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
     visuals.widgets.inactive.rounding = r;
 
-    visuals.widgets.hovered.bg_fill = p.card_hover;
-    visuals.widgets.hovered.weak_bg_fill = p.card_hover;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, with_alpha(p.accent, 130));
+    visuals.widgets.hovered.bg_fill = mix(inactive_fill, p.accent, 0.10);
+    visuals.widgets.hovered.weak_bg_fill = mix(inactive_fill, p.accent, 0.10);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, with_alpha(p.accent, 150));
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text);
     visuals.widgets.hovered.rounding = r;
 
@@ -122,24 +135,31 @@ pub fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.card_border);
     visuals.widgets.open.rounding = r;
 
-    visuals.selection.bg_fill = p.accent_btn;
-    visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    visuals.selection.bg_fill = with_alpha(p.accent, 90);
+    visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
 
     let mut style = (*ctx.style()).clone();
     style.visuals = visuals;
-    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-    style.spacing.button_padding = egui::vec2(12.0, 6.0);
-    style.spacing.interact_size = egui::vec2(40.0, 30.0);
+    style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+    style.spacing.button_padding = egui::vec2(14.0, 7.0);
+    style.spacing.interact_size = egui::vec2(40.0, 32.0);
     style.spacing.slider_width = 220.0;
-    style.text_styles.insert(TextStyle::Body, FontId::proportional(13.5));
-    style.text_styles.insert(TextStyle::Button, FontId::proportional(13.0));
+    style.text_styles.insert(TextStyle::Body, FontId::proportional(14.0));
+    style.text_styles.insert(TextStyle::Button, FontId::proportional(13.5));
     style.text_styles.insert(TextStyle::Small, FontId::proportional(11.5));
-    style.text_styles.insert(TextStyle::Heading, FontId::proportional(22.0));
+    style.text_styles.insert(TextStyle::Heading, FontId::proportional(24.0));
     ctx.set_style(style);
 }
 
 pub fn with_alpha(c: Color32, a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+}
+
+/// Linear blend between two colors (works with premultiplied alpha).
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_premultiplied(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()), l(a.a(), b.a()))
 }
 
 pub fn card_frame(p: Palette) -> Frame {
@@ -150,37 +170,107 @@ pub fn card_frame(p: Palette) -> Frame {
         .inner_margin(Margin::same(16.0))
 }
 
+// ───────────────────────── gradients ─────────────────────────
+
+fn rounded_pts(rect: Rect, r: f32) -> Vec<Pos2> {
+    let r = r.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
+    let corners = [
+        (Pos2::new(rect.right() - r, rect.top() + r), -FRAC_PI_2),
+        (Pos2::new(rect.right() - r, rect.bottom() - r), 0.0),
+        (Pos2::new(rect.left() + r, rect.bottom() - r), FRAC_PI_2),
+        (Pos2::new(rect.left() + r, rect.top() + r), PI),
+    ];
+    let steps = 10;
+    let mut pts = Vec::with_capacity(4 * (steps + 1));
+    for (c, start) in corners {
+        for i in 0..=steps {
+            let a = start + FRAC_PI_2 * i as f32 / steps as f32;
+            pts.push(Pos2::new(c.x + r * a.cos(), c.y + r * a.sin()));
+        }
+    }
+    pts
+}
+
+/// Rounded rect filled with a left→right gradient. Returns a Shape so it can be
+/// reserved first and painted behind content (`painter.set(idx, shape)`).
+pub fn gradient_shape(rect: Rect, radius: f32, left: Color32, right: Color32) -> Shape {
+    let pts = rounded_pts(rect, radius);
+    let span = rect.width().max(1.0);
+    let col = |x: f32| mix(left, right, (x - rect.left()) / span);
+    let mut mesh = Mesh::default();
+    let center = rect.center();
+    mesh.colored_vertex(center, col(center.x));
+    for p in &pts {
+        mesh.colored_vertex(*p, col(p.x));
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    Shape::mesh(mesh)
+}
+
+pub fn gradient_rect(painter: &egui::Painter, rect: Rect, radius: f32, left: Color32, right: Color32) {
+    painter.add(gradient_shape(rect, radius, left, right));
+}
+
+/// Pill button with the signature gradient.
+pub fn gradient_button(ui: &mut egui::Ui, p: Palette, text: &str, size: Vec2) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = resp.hovered();
+    let r = 6.0;
+    let (a, b) = if hovered {
+        (mix(p.accent, Color32::WHITE, 0.14), mix(p.accent2, Color32::WHITE, 0.14))
+    } else {
+        (p.accent, p.accent2)
+    };
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    gradient_rect(ui.painter(), rect, r, a, b);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, FontId::proportional(13.5), Color32::WHITE);
+    resp
+}
+
+/// Quiet outlined pill used for secondary actions.
+pub fn ghost_button(ui: &mut egui::Ui, p: Palette, text: &str, size: Vec2, enabled: bool) -> Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let hovered = resp.hovered() && enabled;
+    let fill = if hovered { mix(p.card_hover, p.accent, 0.10) } else { p.card };
+    let stroke = if hovered { with_alpha(p.accent, 160) } else { p.card_border };
+    ui.painter().rect_filled(rect, 6.0, fill);
+    ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.0_f32, stroke));
+    let col = if !enabled { with_alpha(p.muted, 120) } else if hovered { p.text } else { p.muted };
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, FontId::proportional(13.0), col);
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+// ───────────────────────── small widgets ─────────────────────────
+
 pub fn status_dot(ui: &mut egui::Ui, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
     ui.painter().circle_filled(rect.center(), 6.5, with_alpha(color, 48));
     ui.painter().circle_filled(rect.center(), 3.5, color);
 }
 
 pub fn paint_logo(ui: &mut egui::Ui, fill: Color32, size: f32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
     let painter = ui.painter();
-    let r = size * 0.26;
-    let dark_bg = Color32::from_rgb(
-        (fill.r() as f32 * 0.28) as u8,
-        (fill.g() as f32 * 0.28) as u8,
-        (fill.b() as f32 * 0.28) as u8,
-    );
-    painter.rect_filled(rect, r, dark_bg);
-    painter.rect_stroke(rect, r, Stroke::new(1.0_f32, with_alpha(fill, 175)));
+    let r = size * 0.22;
+    gradient_rect(painter, rect, r, mix(fill, Color32::WHITE, 0.18), mix(fill, Color32::BLACK, 0.22));
 
     let c = rect.center();
     let s = size / 32.0;
     let pt = |dx: f32, dy: f32| egui::pos2(c.x + dx * s, c.y + dy * s);
-
-    let accent_st = Stroke::new((2.0_f32 * s).max(1.3_f32), fill);
-    painter.line_segment([pt(-5.5, -5.5), pt(0.0, 0.0)], accent_st);
-    painter.line_segment([pt(5.5, -5.5), pt(0.0, 0.0)], accent_st);
-
-    let white_st = Stroke::new((2.3_f32 * s).max(1.5_f32), Color32::WHITE);
-    painter.line_segment([pt(-6.5, 0.5), pt(0.0, 6.8)], white_st);
-    painter.line_segment([pt(6.5, 0.5), pt(0.0, 6.8)], white_st);
-
-    painter.line_segment([pt(-6.0, 10.2), pt(6.0, 10.2)], white_st);
+    let w = Stroke::new((2.6_f32 * s).max(1.5_f32), Color32::WHITE);
+    painter.line_segment([pt(0.0, -8.0), pt(0.0, 4.5)], w);
+    painter.line_segment([pt(-6.0, -1.5), pt(0.0, 5.0)], w);
+    painter.line_segment([pt(6.0, -1.5), pt(0.0, 5.0)], w);
+    painter.line_segment([pt(-7.0, 10.0), pt(7.0, 10.0)], w);
 }
 
 #[allow(dead_code)]
@@ -201,6 +291,7 @@ pub enum Icon {
     Audio,
     File,
     Pause,
+    Plus,
 }
 
 pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: egui::Pos2, r: f32, color: Color32) {
@@ -299,15 +390,19 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: egui::Pos2, r: f32, co
             painter.line_segment([pt(-0.38, -0.7), pt(-0.38, 0.7)], bar);
             painter.line_segment([pt(0.38, -0.7), pt(0.38, 0.7)], bar);
         }
+        Icon::Plus => {
+            painter.line_segment([pt(-0.8, 0.0), pt(0.8, 0.0)], st);
+            painter.line_segment([pt(0.0, -0.8), pt(0.0, 0.8)], st);
+        }
     }
 }
 
 #[allow(dead_code)]
 pub fn icon_button(ui: &mut egui::Ui, p: Palette, icon: Icon, tip: &str, hover_color: Color32) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), Sense::click());
     let hovered = resp.hovered();
     if hovered {
-        ui.painter().rect_filled(rect, 8.0, with_alpha(hover_color, 30));
+        ui.painter().rect_filled(rect, 10.0, with_alpha(hover_color, 30));
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let col = if hovered { hover_color } else { p.muted };
@@ -331,7 +426,7 @@ pub fn paint_ring(
     let prog = progress.clamp(0.0, 1.0);
     if prog > 0.0 {
         let steps = ((64.0 * prog).ceil() as usize).max(2);
-        let start = -std::f32::consts::FRAC_PI_2;
+        let start = -FRAC_PI_2;
         let sweep = std::f32::consts::TAU * prog;
         let pts: Vec<egui::Pos2> = (0..=steps)
             .map(|i| {
@@ -341,4 +436,49 @@ pub fn paint_ring(
             .collect();
         painter.add(egui::Shape::line(pts, Stroke::new(thickness, color)));
     }
+}
+
+/// Text color that reads well on the accent gradient.
+pub fn on_accent(_p: Palette) -> Color32 {
+    Color32::WHITE
+}
+
+/// Segmented control: equal-width options in a rounded track, selected one lit.
+pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, p: Palette, value: &mut T, items: &[(T, String)]) {
+    Frame::none()
+        .fill(p.input_bg)
+        .stroke(Stroke::new(1.0_f32, p.card_border))
+        .rounding(8.0)
+        .inner_margin(Margin::same(3.0))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let n = items.len().max(1) as f32;
+            let w = ((ui.available_width() - 4.0 * (n - 1.0)) / n).max(40.0);
+            ui.horizontal(|ui| {
+                for (v, label) in items {
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
+                    let selected = *value == *v;
+                    let hovered = resp.hovered();
+                    if selected {
+                        gradient_rect(ui.painter(), rect, 6.0, p.accent, p.accent2);
+                    } else if hovered {
+                        ui.painter().rect_filled(rect, 6.0, with_alpha(p.muted, 26));
+                    }
+                    let col = if selected { on_accent(p) } else if hovered { p.text } else { p.muted };
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        label,
+                        FontId::proportional(13.0),
+                        col,
+                    );
+                    if hovered {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        *value = *v;
+                    }
+                }
+            });
+        });
 }

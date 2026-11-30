@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AD-DM — Universal Video, Movie & Audio Downloader",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Download videos, movies, series (HLS/MP4), music (MP3), Twitter, Facebook & files from ANY website.",
   "permissions": ["contextMenus", "activeTab", "webRequest"],
   "host_permissions": ["<all_urls>"],

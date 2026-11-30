@@ -1,176 +1,84 @@
-use eframe::egui::{self, Color32, FontId, Margin, RichText, Stroke, Vec2};
+use eframe::egui::{self, FontId, Margin, Stroke, Vec2};
 
-use crate::ui::theme::{paint_logo, status_dot, with_alpha, Palette};
+use crate::models::AppLanguage;
+use crate::ui::arabic::tr;
+use crate::ui::theme::{paint_icon, with_alpha, Icon, Palette};
 use crate::ui::NavTab;
 
-pub fn render_sidebar(
+/// Narrow icon rail: big targets, tiny labels, one glowing selection.
+pub fn render_rail(
     ctx: &egui::Context,
     p: Palette,
+    lang: AppLanguage,
     active_tab: &mut NavTab,
-    total_cnt: usize,
     active_cnt: usize,
-    done_cnt: usize,
-    download_dir: &str,
     on_open_dir: &mut bool,
 ) {
-    egui::SidePanel::left("fastdm_sidebar")
+    egui::SidePanel::left("addm_rail")
         .resizable(false)
-        .exact_width(232.0)
+        .exact_width(84.0)
         .frame(
             egui::Frame::none()
                 .fill(p.sidebar)
-                .inner_margin(Margin::symmetric(12.0, 16.0))
+                .inner_margin(Margin::symmetric(10.0, 16.0))
                 .stroke(Stroke::new(1.0_f32, p.card_border)),
         )
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_space(4.0);
-                paint_logo(ui, p.accent_btn, 38.0);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.label(RichText::new("AD-DM").size(18.0).strong().color(p.text));
-                    ui.label(RichText::new("Version 4.0").size(11.5).color(p.muted));
-                });
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                let dl = tr(lang, "Downloads", "التحميلات");
+                if rail_item(ui, p, Icon::Grid, &dl, Some(active_cnt), *active_tab == NavTab::All) {
+                    *active_tab = NavTab::All;
+                }
+                let st = tr(lang, "Settings", "الإعدادات");
+                if rail_item(ui, p, Icon::Sliders, &st, None, *active_tab == NavTab::Settings) {
+                    *active_tab = NavTab::Settings;
+                }
+                let ab = tr(lang, "About", "عن البرنامج");
+                if rail_item(ui, p, Icon::Info, &ab, None, *active_tab == NavTab::About) {
+                    *active_tab = NavTab::About;
+                }
             });
-
-            ui.add_space(24.0);
-            section_label(ui, p, "Downloads");
-
-            nav_item(ui, p, "All downloads", Some(total_cnt), *active_tab == NavTab::All, || {
-                *active_tab = NavTab::All;
-            });
-            nav_item(ui, p, "Active", Some(active_cnt), *active_tab == NavTab::Active, || {
-                *active_tab = NavTab::Active;
-            });
-            nav_item(ui, p, "Completed", Some(done_cnt), *active_tab == NavTab::Completed, || {
-                *active_tab = NavTab::Completed;
-            });
-
-            ui.add_space(18.0);
-            section_label(ui, p, "Application");
-
-            nav_item(ui, p, "Settings", None, *active_tab == NavTab::Settings, || {
-                *active_tab = NavTab::Settings;
-            });
-            nav_item(ui, p, "About", None, *active_tab == NavTab::About, || {
-                *active_tab = NavTab::About;
-            });
-
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                let w = ui.available_width();
-
-                if ui
-                    .add_sized(
-                        [w, 34.0],
-                        egui::Button::new(RichText::new("Open downloads folder").size(12.5).color(p.text))
-                            .fill(p.card)
-                            .stroke(Stroke::new(1.0_f32, p.card_border))
-                            .rounding(7.0),
-                    )
-                    .clicked()
-                {
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                let fl = tr(lang, "Folder", "المجلد");
+                if rail_item(ui, p, Icon::Folder, &fl, None, false) {
                     *on_open_dir = true;
                 }
-
-                ui.add_space(4.0);
-
-                let count = download_dir.chars().count();
-                let short_dir = if count > 30 {
-                    let tail: String = download_dir.chars().skip(count - 27).collect();
-                    format!("...{}", tail)
-                } else {
-                    download_dir.to_string()
-                };
-                ui.label(RichText::new(short_dir).size(11.5).color(p.muted));
-                ui.label(RichText::new("Saving to").size(11.5).color(p.muted));
-
-                ui.add_space(10.0);
-
-                egui::Frame::none()
-                    .fill(with_alpha(p.success, 20))
-                    .stroke(Stroke::new(1.0_f32, with_alpha(p.success, 60)))
-                    .rounding(8.0)
-                    .inner_margin(Margin::symmetric(10.0, 8.0))
-                    .show(ui, |ui| {
-                        ui.set_width(w - 22.0);
-                        ui.horizontal(|ui| {
-                            status_dot(ui, p.success);
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                ui.label(RichText::new("Browser bridge on").size(12.0).strong().color(p.text));
-                                ui.label(RichText::new("Port 47890").size(11.0).color(p.muted));
-                            });
-                        });
-                    });
             });
         });
 }
 
-fn section_label(ui: &mut egui::Ui, p: Palette, text: &str) {
-    ui.horizontal(|ui| {
-        ui.add_space(6.0);
-        ui.label(RichText::new(text).size(11.5).strong().color(p.muted));
-    });
-    ui.add_space(2.0);
-}
-
-fn nav_item<F: FnOnce()>(
-    ui: &mut egui::Ui,
-    p: Palette,
-    label: &str,
-    badge: Option<usize>,
-    selected: bool,
-    on_click: F,
-) {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), egui::Sense::click());
+fn rail_item(ui: &mut egui::Ui, p: Palette, icon: Icon, label: &str, badge: Option<usize>, selected: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(64.0, 60.0), egui::Sense::click());
     let hovered = resp.hovered();
     let painter = ui.painter();
 
     if selected {
         painter.rect_filled(rect, 8.0, p.nav_active);
-        let bar = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + 1.5, rect.center().y - 9.0),
-            Vec2::new(3.5, 18.0),
-        );
+        let bar = egui::Rect::from_min_size(egui::pos2(rect.left() - 6.0, rect.center().y - 11.0), Vec2::new(3.0, 22.0));
         painter.rect_filled(bar, 2.0, p.accent);
     } else if hovered {
-        painter.rect_filled(rect, 8.0, with_alpha(p.nav_active, 150));
+        painter.rect_filled(rect, 8.0, with_alpha(p.muted, 24));
     }
 
-    let text_color = if selected || hovered { p.text } else { p.muted };
+    let col = if selected { p.text } else if hovered { p.text } else { p.muted };
+    paint_icon(painter, icon, egui::pos2(rect.center().x, rect.top() + 22.0), 9.5, col);
     painter.text(
-        egui::pos2(rect.left() + 16.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
+        egui::pos2(rect.center().x, rect.bottom() - 12.0),
+        egui::Align2::CENTER_CENTER,
         label,
-        FontId::proportional(13.5),
-        text_color,
+        FontId::proportional(10.5),
+        col,
     );
 
-    if let Some(n) = badge {
-        let (pill_fill, pill_text) = if selected {
-            (p.accent_btn, Color32::WHITE)
-        } else {
-            (with_alpha(p.muted, 38), p.muted)
-        };
-        let galley = painter.layout_no_wrap(n.to_string(), FontId::proportional(11.5), pill_text);
-        let w = (galley.size().x + 14.0).max(24.0);
-        let pill = egui::Rect::from_center_size(
-            egui::pos2(rect.right() - 12.0 - w / 2.0, rect.center().y),
-            Vec2::new(w, 20.0),
-        );
-        painter.rect_filled(pill, 10.0, pill_fill);
-        let pos = egui::pos2(
-            pill.center().x - galley.size().x / 2.0,
-            pill.center().y - galley.size().y / 2.0,
-        );
-        painter.galley(pos, galley, pill_text);
+    if let Some(n) = badge.filter(|n| *n > 0) {
+        let c = egui::pos2(rect.right() - 11.0, rect.top() + 11.0);
+        painter.circle_filled(c, 9.0, p.accent_btn);
+        painter.text(c, egui::Align2::CENTER_CENTER, n.to_string(), FontId::proportional(10.0), egui::Color32::WHITE);
     }
 
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if resp.clicked() {
-        on_click();
-    }
-    ui.add_space(2.0);
+    resp.clicked()
 }

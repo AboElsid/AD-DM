@@ -178,6 +178,21 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
         return raw.to_string();
     }
     let low = raw.to_lowercase();
+    if low.starts_with("failed to launch yt-dlp") && low.contains("program not found") {
+        return shape_arabic("أداة تحميل الميديا yt-dlp غير موجودة.");
+    }
+    if low.starts_with("source unavailable") {
+        return shape_arabic("الرابط غير متاح؛ الجزء الذي تم تحميله محفوظ.");
+    }
+    if low.starts_with("server rejected resume") || low.starts_with("invalid server resume") {
+        return shape_arabic("السيرفر رفض استكمال التحميل؛ الجزء المحمّل محفوظ.");
+    }
+    if low.starts_with("server did not support resuming") {
+        return shape_arabic("السيرفر لا يدعم الاستكمال؛ الجزء المحمّل محفوظ.");
+    }
+    if low.starts_with("queued") {
+        return shape_arabic("في انتظار التحميل");
+    }
     if low.starts_with("starting") {
         return shape_arabic("جاري البدء...");
     }
@@ -186,6 +201,9 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
     }
     if low.contains("connecting") {
         return shape_arabic("جاري الاتصال...");
+    }
+    if low.starts_with("finalizing media") {
+        return shape_arabic("جاري تجهيز ملف الميديا...");
     }
     if low.contains("merging") {
         return shape_arabic("جاري الدمج والمعالجة بـ FFmpeg...");

@@ -26,46 +26,49 @@ pub const DIRECT_EXTENSIONS: &[&str] = &[
 ];
 
 pub fn ytdlp_path() -> String {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for rel in [
-                r"runtime\yt-dlp.exe",
-                "yt-dlp.exe",
-                r".venv\Scripts\yt-dlp.exe",
-                r"..\.venv\Scripts\yt-dlp.exe",
-            ] {
-                let p = dir.join(rel);
-                if p.exists() {
-                    return p.to_string_lossy().to_string();
-                }
-            }
-        }
-    }
-    for candidate in [
-        r".\runtime\yt-dlp.exe",
-        r".\.venv\Scripts\yt-dlp.exe",
-        r"..\.venv\Scripts\yt-dlp.exe",
-        r".\yt-dlp.exe",
-    ] {
-        if std::path::Path::new(candidate).exists() {
-            return candidate.to_string();
-        }
-    }
-    "yt-dlp".to_string()
+    let executable = std::env::current_exe().ok();
+    let working_directory = std::env::current_dir().ok();
+    find_ytdlp(executable.as_deref(), working_directory.as_deref())
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "yt-dlp".to_owned())
+}
+
+fn find_ytdlp(
+    executable: Option<&std::path::Path>,
+    working_directory: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    let executable_dir = executable.and_then(std::path::Path::parent);
+    let adjacent = |dir: &std::path::Path| {
+        [
+            r"runtime\yt-dlp.exe",
+            "yt-dlp.exe",
+            r".venv\Scripts\yt-dlp.exe",
+        ]
+        .into_iter()
+        .map(|relative| dir.join(relative))
+        .find(|path| path.is_file())
+    };
+
+    executable_dir
+        .and_then(adjacent)
+        .or_else(|| {
+            // A source build lives several directories below the project's virtual environment.
+            let crate_dir = executable_dir?.ancestors().find(|dir| {
+                dir.file_name().is_some_and(|name| name == "fastdm-rs")
+                    && dir.join("Cargo.toml").is_file()
+            })?;
+            adjacent(crate_dir.parent()?)
+        })
+        .or_else(|| working_directory.and_then(adjacent))
 }
 
 pub fn ffmpeg_location() -> Option<String> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for rel in [r"runtime\ffmpeg.exe", "ffmpeg.exe"] {
-                let p = dir.join(rel);
-                if p.is_file() {
-                    return p.parent().map(|d| d.to_string_lossy().to_string());
-                }
-            }
-        }
-    }
-    None
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    [dir.join("runtime"), dir.to_path_buf()]
+        .into_iter()
+        .find(|path| path.join("ffmpeg.exe").is_file())
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 pub fn is_media_url(url: &str) -> bool {
@@ -95,5 +98,40 @@ pub fn safe_filename(name: &str) -> String {
         "download".to_string()
     } else {
         trimmed.to_string()
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::find_ytdlp;
+    use std::path::PathBuf;
+
+    #[test]
+    fn source_build_finds_project_tool_from_an_unrelated_working_directory() {
+        let root = std::env::temp_dir().join(format!("addm-tools-{}", uuid::Uuid::new_v4()));
+        let crate_dir = root.join("fastdm-rs");
+        let exe = crate_dir.join(r"target\release\ad-dm-updated.exe");
+        let expected = root.join(r".venv\Scripts\yt-dlp.exe");
+        std::fs::create_dir_all(&crate_dir).unwrap();
+        std::fs::write(crate_dir.join("Cargo.toml"), "").unwrap();
+        std::fs::create_dir_all(expected.parent().unwrap()).unwrap();
+        std::fs::write(&expected, "").unwrap();
+
+        let unrelated = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        assert_eq!(
+            find_ytdlp(Some(&exe), Some(&unrelated)),
+            Some(expected.clone())
+        );
+
+        std::fs::remove_file(expected).unwrap();
+        std::fs::remove_file(crate_dir.join("Cargo.toml")).unwrap();
+        for dir in [
+            root.join(r".venv\Scripts"),
+            root.join(".venv"),
+            crate_dir,
+            root,
+        ] {
+            std::fs::remove_dir(dir).unwrap();
+        }
     }
 }

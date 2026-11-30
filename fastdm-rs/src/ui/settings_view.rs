@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, RichText, Stroke};
+use eframe::egui::{self, Align, FontId, Layout, Margin, RichText, Sense, Shape, Stroke, Vec2};
 
 use crate::extension_detect::{
     copy_extension_path, detect_extensions, open_browser_extensions_setup, open_extension_folder,
@@ -6,8 +6,10 @@ use crate::extension_detect::{
 };
 use crate::manager::DownloadManager;
 use crate::models::{AppLanguage, AppSettings, AppTheme};
-use crate::ui::arabic::tr;
-use crate::ui::theme::{apply_theme, card_frame, palette, status_dot, with_alpha, Palette};
+use crate::ui::arabic::{localize_quality, shape_arabic, tr};
+use crate::ui::theme::{
+    apply_theme, ghost_button, mix, paint_icon, palette, segmented, status_dot, with_alpha, Icon, Palette,
+};
 
 pub fn render_settings_view(
     ctx: &egui::Context,
@@ -19,305 +21,387 @@ pub fn render_settings_view(
     open_wizard: &mut bool,
 ) {
     let lang = settings.language;
-    ui.label(RichText::new(tr(lang, "Settings", "الإعدادات")).size(22.0).strong().color(p.text));
-    ui.add_space(10.0);
+    let mut changed = false;
+    let mut rescan = false;
+    let live_ext = manager.get_live_extension();
+    let ext_dir = ext_report.ext_dir.clone();
 
-    let tab_id = egui::Id::new("ad_dm_settings_tab");
-    let mut active_sec: u8 = ui.data_mut(|d| d.get_temp(tab_id).unwrap_or(0));
-
+    let saved_id = egui::Id::new("settings_saved_at");
+    let now = ui.input(|i| i.time);
     ui.horizontal(|ui| {
-        for (idx, en, ar) in [
-            (0u8, "Appearance", "المظهر واللغة"),
-            (1u8, "Downloads", "التحميلات"),
-            (2u8, "Browser & Automation", "المتصفح والأتمتة"),
-        ] {
-            if chip(ui, p, &tr(lang, en, ar), active_sec == idx) {
-                active_sec = idx;
-                ui.data_mut(|d| d.insert_temp(tab_id, active_sec));
+        ui.label(RichText::new(tr(lang, "Settings", "الإعدادات")).size(20.0).strong().color(p.text));
+        let saved_at: Option<f64> = ui.data(|d| d.get_temp(saved_id));
+        if let Some(at) = saved_at {
+            let age = (now - at) as f32;
+            if age < 2.2 {
+                let fade = if age < 1.4 { 1.0 } else { 1.0 - (age - 1.4) / 0.8 };
+                let a = (fade.clamp(0.0, 1.0) * 255.0) as u8;
+                ui.add_space(8.0);
+                status_dot(ui, with_alpha(p.success, a));
+                ui.label(
+                    RichText::new(tr(lang, "Saved", "تم الحفظ"))
+                        .size(12.5)
+                        .color(with_alpha(p.success, a)),
+                );
+                ui.ctx().request_repaint();
             }
         }
     });
-
     ui.add_space(14.0);
 
-    let mut changed = false;
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        ui.set_max_width(760.0);
 
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        if active_sec == 0 {
-        section_card(
-            ui,
-            p,
-            &tr(settings.language, "Appearance & Language", "المظهر واللغة"),
-            &tr(settings.language, "Pick the look and language that suit you.", "اختر الثيم واللغة المناسبة لك."),
-            |ui| {
-                ui.horizontal(|ui| {
-                    for (lang_val, label) in [
-                        (AppLanguage::English, "English".to_string()),
-                        (AppLanguage::Arabic, crate::ui::arabic::shape_arabic("العربية")),
-                    ] {
-                        if chip(ui, p, &label, settings.language == lang_val) {
-                            settings.language = lang_val;
-                            changed = true;
-                        }
+        // ───────────── Appearance ─────────────
+        group(ui, p, Icon::Grid, &tr(lang, "Appearance", "المظهر"), |ui| {
+            row(ui, p, &tr(lang, "Language", "اللغة"), "", false, |ui| {
+                ui.allocate_ui(Vec2::new(220.0, 36.0), |ui| {
+                    let mut value = settings.language;
+                    segmented(
+                        ui,
+                        p,
+                        &mut value,
+                        &[
+                            (AppLanguage::English, "English".to_string()),
+                            (AppLanguage::Arabic, shape_arabic("العربية")),
+                        ],
+                    );
+                    if value != settings.language {
+                        settings.language = value;
+                        changed = true;
                     }
                 });
-                ui.add_space(10.0);
-                ui.horizontal_wrapped(|ui| {
-                for (theme_val, label) in [
-                    (AppTheme::OledBlack, "OLED Black"),
-                    (AppTheme::OledRed, "OLED Red"),
-                    (AppTheme::LightFluent, "Light Fluent"),
+            });
+
+            ui.add_space(12.0);
+            ui.label(RichText::new(tr(lang, "Theme", "الثيم")).size(13.5).strong().color(p.text));
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(12.0, 8.0);
+                for (theme_val, en, ar) in [
+                    (AppTheme::OledBlack, "Dark", "داكن"),
+                    (AppTheme::OledRed, "Black & red", "أسود وأحمر"),
+                    (AppTheme::LightFluent, "Light", "فاتح"),
                 ] {
-                    if theme_tile(ui, p, theme_val, label, settings.theme == theme_val) {
+                    if theme_tile(ui, p, theme_val, &tr(lang, en, ar), settings.theme == theme_val) {
                         settings.theme = theme_val;
                         apply_theme(ctx, theme_val);
                         changed = true;
                     }
                 }
             });
+            ui.add_space(12.0);
         });
 
-        } else if active_sec == 1 {
-        section_card(
-            ui,
-            p,
-            &tr(lang, "Downloads", "التحميلات"),
-            &tr(lang, "Where files go and how fast they download.", "مكان حفظ الملفات وسرعة التحميل."),
-            |ui| {
-                row_title(ui, p, &tr(lang, "Save folder", "مجلد الحفظ"), &tr(lang, "New downloads are saved here.", "يتم حفظ التحميلات الجديدة هنا."));
-                ui.horizontal(|ui| {
-                    let w = (ui.available_width() - 110.0).max(150.0);
-                    egui::Frame::none()
-                        .fill(p.input_bg)
-                        .stroke(Stroke::new(1.0_f32, p.card_border))
-                        .rounding(7.0)
-                        .inner_margin(egui::Margin::symmetric(10.0, 7.0))
-                        .show(ui, |ui| {
-                            ui.set_width(w - 22.0);
-                            ui.add(
-                                egui::Label::new(RichText::new(&settings.download_dir).color(p.text))
-                                    .wrap_mode(egui::TextWrapMode::Truncate),
-                            );
-                        });
-                    if ui.button(tr(lang, "Browse", "استعراض")).clicked() {
+        ui.add_space(18.0);
+
+        // ───────────── Downloads ─────────────
+        group(ui, p, Icon::File, &tr(lang, "Downloads", "التحميلات"), |ui| {
+            row(
+                ui,
+                p,
+                &tr(lang, "Save folder", "مجلد الحفظ"),
+                &tr(lang, "New downloads are saved here.", "يتم حفظ التحميلات الجديدة هنا."),
+                false,
+                |ui| {
+                    if ghost_button(ui, p, &tr(lang, "Browse", "استعراض"), Vec2::new(90.0, 30.0), true)
+                        .clicked()
+                    {
                         settings.download_dir = manager.browse_folder();
                         changed = true;
                     }
-                });
+                    egui::Frame::none()
+                        .fill(p.input_bg)
+                        .stroke(Stroke::new(1.0_f32, p.card_border))
+                        .rounding(6.0)
+                        .inner_margin(Margin::symmetric(10.0, 6.0))
+                        .show(ui, |ui| {
+                            ui.set_width(190.0);
+                            ui.add(
+                                egui::Label::new(RichText::new(&settings.download_dir).size(12.5).color(p.text))
+                                    .wrap_mode(egui::TextWrapMode::Truncate),
+                            );
+                        });
+                },
+            );
 
-                divider(ui);
+            row(
+                ui,
+                p,
+                &tr(lang, "Default video quality", "جودة الفيديو الافتراضية"),
+                &tr(lang, "Used when you paste a video link.", "تُستخدم تلقائياً عند لصق رابط فيديو."),
+                false,
+                |ui| {
+                    egui::ComboBox::from_id_salt("set_qual_cb")
+                        .width(150.0)
+                        .selected_text(localize_quality(lang, &settings.default_quality))
+                        .show_ui(ui, |ui| {
+                            for opt in ["Best Available", "2160p (4K)", "1440p", "1080p", "720p"] {
+                                if ui
+                                    .selectable_value(
+                                        &mut settings.default_quality,
+                                        opt.to_string(),
+                                        localize_quality(lang, opt),
+                                    )
+                                    .clicked()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
 
-                row_title(ui, p, &tr(lang, "Default video quality", "جودة الفيديو الافتراضية"), &tr(lang, "Used when you paste a video link.", "تُستخدم تلقائياً عند لصق رابط فيديو."));
-            egui::ComboBox::from_id_salt("set_qual_cb")
-                .selected_text(crate::ui::arabic::localize_quality(lang, &settings.default_quality))
-                .show_ui(ui, |ui| {
-                    for opt in ["Best Available", "2160p (4K)", "1440p", "1080p", "720p"] {
-                        let lbl = crate::ui::arabic::localize_quality(lang, opt);
-                        if ui
-                            .selectable_value(&mut settings.default_quality, opt.to_string(), lbl)
-                            .clicked()
-                        {
-                            changed = true;
-                        }
-                    }
-                });
-
-            divider(ui);
-
-            row_title(
+            row(
                 ui,
                 p,
                 &tr(lang, "Parallel fragments", "الاتصالات المتوازية"),
                 &tr(
                     lang,
-                    "More fragments can speed up large files, but use more bandwidth.",
-                    "زيادة العدد تسرّع تحميل الملفات الكبيرة وتستهلك سرعة نت أعلى.",
+                    "More fragments can speed up large files but use more bandwidth.",
+                    "زيادة العدد تسرّع الملفات الكبيرة وتستهلك سرعة نت أعلى.",
                 ),
-            );
-            if ui
-                .add(egui::Slider::new(&mut settings.concurrent_fragments, 2..=16))
-                .changed()
-            {
-                changed = true;
-            }
-
-            divider(ui);
-
-            row_title(ui, p, &tr(lang, "MP3 bitrate", "جودة صوت MP3"), &tr(lang, "Audio quality when saving as MP3.", "جودة الصوت عند التحميل بصيغة MP3."));
-            ui.horizontal(|ui| {
-                for br in ["128K", "192K", "320K"] {
-                    if chip(ui, p, br, settings.audio_bitrate == br) {
-                        settings.audio_bitrate = br.to_string();
+                false,
+                |ui| {
+                    ui.spacing_mut().slider_width = 150.0;
+                    if ui
+                        .add(egui::Slider::new(&mut settings.concurrent_fragments, 2..=16))
+                        .changed()
+                    {
                         changed = true;
                     }
-                }
-            });
-        });
+                },
+            );
 
-        } else {
-        section_card(
-            ui,
-            p,
-            &tr(lang, "Automation", "الأتمتة والربط"),
-            &tr(lang, "Save time with clipboard and browser integration.", "وفّر وقتك مع مراقبة الحافظة وإضافة المتصفح."),
-            |ui| {
-                if ui
-                    .checkbox(
-                        &mut settings.clipboard_monitor,
-                        tr(
-                            lang,
-                            "Detect copied video links (YouTube, TikTok, X, Facebook)",
-                            "التقاط روابط الفيديو المنسوخة تلقائياً (يوتيوب، تيك توك، X، فيسبوك)",
-                        ),
-                    )
-                    .changed()
-                {
-                    changed = true;
-                }
-
-                divider(ui);
-
-                row_title(
-                    ui,
-                    p,
-                    &tr(lang, "Browser extension", "إضافة المتصفح"),
-                    &tr(lang, "Send downloads from Chrome, Edge, or Brave to AD-DM.", "أرسل التحميلات مباشرة من Chrome أو Edge أو Brave إلى AD-DM."),
-                );
-                ui.horizontal(|ui| {
-                    status_dot(ui, p.success);
-                    ui.label(
-                        RichText::new(tr(lang, "Listening on http://127.0.0.1:47890", "متصل ويعمل على البورت 47890"))
-                            .size(12.5)
-                            .color(p.text),
-                    );
-                });
-                ui.add_space(6.0);
-
-                let live_ext = manager.get_live_extension();
-                let ext_dir = ext_report.ext_dir.clone();
-                let mut rescan = false;
-
-                if let Some((browser_name, ver)) = &live_ext {
-                    ui.horizontal(|ui| {
-                        status_dot(ui, p.success);
-                        let en_live = format!("Extension active via {} (v{})", browser_name, ver);
-                        let ar_live = format!("الإضافة متصلة ونشطة في {} (v{})", browser_name, ver);
-                        ui.label(
-                            RichText::new(tr(lang, &en_live, &ar_live))
-                                .size(12.5)
-                                .strong()
-                                .color(p.success),
+            row(
+                ui,
+                p,
+                &tr(lang, "MP3 bitrate", "جودة صوت MP3"),
+                &tr(lang, "Audio quality when saving as MP3.", "جودة الصوت عند التحميل بصيغة MP3."),
+                true,
+                |ui| {
+                    ui.allocate_ui(Vec2::new(230.0, 36.0), |ui| {
+                        let options = ["128K", "192K", "320K"];
+                        let mut idx = options
+                            .iter()
+                            .position(|b| *b == settings.audio_bitrate)
+                            .unwrap_or(1);
+                        let before = idx;
+                        segmented(
+                            ui,
+                            p,
+                            &mut idx,
+                            &[
+                                (0usize, options[0].to_string()),
+                                (1usize, options[1].to_string()),
+                                (2usize, options[2].to_string()),
+                            ],
                         );
-                    });
-                    ui.add_space(4.0);
-                }
-
-                for browser in &ext_report.browsers {
-                    if !browser.browser_found {
-                        continue;
-                    }
-                    let is_live_match = live_ext
-                        .as_ref()
-                        .map(|(b, _)| b.eq_ignore_ascii_case(browser.name))
-                        .unwrap_or(false);
-                    let installed = browser.installed || is_live_match;
-                    let enabled = (browser.installed && browser.enabled) || is_live_match;
-                    ui.horizontal(|ui| {
-                        let (dot_color, en_status, ar_status) = if installed && enabled {
-                            (p.success, "Installed & enabled", "مثبتة ومفعّلة")
-                        } else if installed {
-                            (p.accent, "Installed (disabled)", "مثبتة (معطّلة)")
-                        } else {
-                            (p.muted, "Not installed", "غير مثبتة")
-                        };
-                        status_dot(ui, dot_color);
-                        let en_line = format!("{}: {}", browser.name, en_status);
-                        let ar_line = format!("{}: {}", browser.name, ar_status);
-                        ui.label(
-                            RichText::new(tr(lang, &en_line, &ar_line))
-                                .size(12.5)
-                                .color(p.text),
-                        );
-                        if !installed {
-                            let en_btn = format!("Connect {}", browser.name);
-                            let ar_btn = format!("ربط {}", browser.name);
-                            if ui.small_button(tr(lang, &en_btn, &ar_btn)).clicked() {
-                                let _ = open_browser_extensions_setup(browser, ext_dir.as_deref());
-                                *open_wizard = true;
-                            }
+                        if idx != before {
+                            settings.audio_bitrate = options[idx].to_string();
+                            changed = true;
                         }
                     });
-                }
+                },
+            );
+        });
 
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(tr(lang, "Setup guide", "دليل الربط السريع")).clicked() {
+        ui.add_space(18.0);
+
+        // ───────────── Browser & automation ─────────────
+        group(ui, p, Icon::Globe, &tr(lang, "Browser & automation", "المتصفح والأتمتة"), |ui| {
+            row(
+                ui,
+                p,
+                &tr(lang, "Detect copied links", "التقاط الروابط المنسوخة"),
+                &tr(
+                    lang,
+                    "Offer to download video links (YouTube, TikTok, X, Facebook) when you copy them.",
+                    "اعرض التحميل تلقائياً عند نسخ رابط فيديو (يوتيوب، تيك توك، X، فيسبوك).",
+                ),
+                false,
+                |ui| {
+                    if toggle(ui, p, &mut settings.clipboard_monitor) {
+                        changed = true;
+                    }
+                },
+            );
+
+            row(
+                ui,
+                p,
+                &tr(lang, "Local bridge", "الاتصال المحلي"),
+                &tr(
+                    lang,
+                    "The browser extension talks to AD-DM through this address.",
+                    "إضافة المتصفح تتصل بالبرنامج من خلال هذا العنوان.",
+                ),
+                false,
+                |ui| {
+                    ui.label(RichText::new("127.0.0.1:47890").font(FontId::monospace(12.5)).color(p.muted));
+                    status_dot(ui, p.success);
+                },
+            );
+
+            if let Some((browser_name, ver)) = &live_ext {
+                let en = format!("Extension active via {} (v{})", browser_name, ver);
+                let ar = format!("الإضافة متصلة ونشطة في {} (v{})", browser_name, ver);
+                row(ui, p, &tr(lang, &en, &ar), "", false, |ui| {
+                    status_dot(ui, p.success);
+                });
+            }
+
+            for browser in &ext_report.browsers {
+                if !browser.browser_found {
+                    continue;
+                }
+                let is_live = live_ext
+                    .as_ref()
+                    .map(|(b, _)| b.eq_ignore_ascii_case(browser.name))
+                    .unwrap_or(false);
+                let installed = browser.installed || is_live;
+                let enabled = (browser.installed && browser.enabled) || is_live;
+                let (dot, en, ar) = if installed && enabled {
+                    (p.success, "Installed & enabled", "مثبتة ومفعّلة")
+                } else if installed {
+                    (p.accent, "Installed, disabled in browser", "مثبتة لكن معطّلة")
+                } else {
+                    (p.muted, "Not installed", "غير مثبتة")
+                };
+                row(ui, p, browser.name, &tr(lang, en, ar), false, |ui| {
+                    if !installed
+                        && ghost_button(ui, p, &tr(lang, "Connect", "ربط"), Vec2::new(90.0, 30.0), true).clicked()
+                    {
+                        let _ = open_browser_extensions_setup(browser, ext_dir.as_deref());
                         *open_wizard = true;
                     }
-                    if ui.button(tr(lang, "Re-check", "إعادة فحص")).clicked() {
-                        rescan = true;
-                    }
-                    if ui.button(tr(lang, "Copy path", "نسخ المسار")).clicked() {
-                        let _ = copy_extension_path(ext_dir.as_deref());
-                    }
-                    if ui.button(tr(lang, "Open folder", "فتح المجلد")).clicked() {
-                        open_extension_folder(ext_dir.as_deref());
-                    }
+                    status_dot(ui, dot);
                 });
-                if rescan {
-                    *ext_report = detect_extensions();
+            }
+
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                let size = Vec2::new(124.0, 32.0);
+                if ghost_button(ui, p, &tr(lang, "Setup guide", "دليل الربط"), size, true).clicked() {
+                    *open_wizard = true;
                 }
-            },
-        );
-        }
+                if ghost_button(ui, p, &tr(lang, "Re-check", "إعادة فحص"), size, true).clicked() {
+                    rescan = true;
+                }
+                if ghost_button(ui, p, &tr(lang, "Copy path", "نسخ المسار"), size, true).clicked() {
+                    let _ = copy_extension_path(ext_dir.as_deref());
+                }
+                if ghost_button(ui, p, &tr(lang, "Open folder", "فتح المجلد"), size, true).clicked() {
+                    open_extension_folder(ext_dir.as_deref());
+                }
+            });
+            ui.add_space(14.0);
+        });
+
+        ui.add_space(16.0);
     });
 
+    if rescan {
+        *ext_report = detect_extensions();
+    }
     if changed {
         manager.save_settings(settings.clone());
+        let t = ui.input(|i| i.time);
+        ui.data_mut(|d| d.insert_temp(saved_id, t));
+        ui.ctx().request_repaint();
     }
 }
 
-fn section_card(
+/// Group heading above a flat card that holds the rows.
+fn group(ui: &mut egui::Ui, p: Palette, icon: Icon, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+        paint_icon(ui.painter(), icon, rect.center(), 6.5, p.muted);
+        ui.label(RichText::new(title).size(13.0).strong().color(p.muted));
+    });
+    ui.add_space(6.0);
+    egui::Frame::none()
+        .fill(p.card)
+        .stroke(Stroke::new(1.0_f32, p.card_border))
+        .rounding(8.0)
+        .inner_margin(Margin::symmetric(16.0, 0.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            body(ui);
+        });
+}
+
+/// One settings row: title + hint on the left, the control on the right.
+fn row(
     ui: &mut egui::Ui,
     p: Palette,
     title: &str,
-    subtitle: &str,
-    body: impl FnOnce(&mut egui::Ui),
+    hint: &str,
+    last: bool,
+    control: impl FnOnce(&mut egui::Ui),
 ) {
-    card_frame(p).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).size(15.0).strong().color(p.text));
-        ui.label(RichText::new(subtitle).size(12.0).color(p.muted));
-        ui.add_space(12.0);
-        body(ui);
+    let bg_idx = ui.painter().add(Shape::Noop);
+    let top = ui.cursor().top();
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        let left_w = (ui.available_width() * 0.5).max(180.0);
+        ui.allocate_ui_with_layout(Vec2::new(left_w, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(RichText::new(title).size(13.5).color(p.text));
+            if !hint.is_empty() {
+                ui.label(RichText::new(hint).size(12.0).color(p.muted));
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), control);
     });
+    ui.add_space(12.0);
+    {
+        let full = ui.available_rect_before_wrap();
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(full.left() - 8.0, top),
+            egui::pos2(full.right() + 8.0, full.top()),
+        );
+        let hovered = ui.rect_contains_pointer(rect);
+        let t = ui
+            .ctx()
+            .animate_bool_with_time(ui.id().with(("row_hover", title)), hovered, 0.15);
+        ui.painter().set(
+            bg_idx,
+            Shape::rect_filled(rect, 6.0, with_alpha(p.muted, (16.0 * t) as u8)),
+        );
+    }
+    if !last {
+        let r = ui.available_rect_before_wrap();
+        ui.painter()
+            .hline(r.x_range(), r.top(), Stroke::new(1.0_f32, with_alpha(p.card_border, 160)));
+    }
 }
 
-fn row_title(ui: &mut egui::Ui, p: Palette, title: &str, hint: &str) {
-    ui.label(RichText::new(title).size(13.5).strong().color(p.text));
-    ui.label(RichText::new(hint).size(12.0).color(p.muted));
-    ui.add_space(4.0);
-}
-
-fn divider(ui: &mut egui::Ui) {
-    ui.add_space(8.0);
-    ui.separator();
-    ui.add_space(8.0);
-}
-
-fn chip(ui: &mut egui::Ui, p: Palette, label: &str, selected: bool) -> bool {
-    let (fill, stroke, color) = if selected {
-        (with_alpha(p.accent, 30), Stroke::new(1.0_f32, p.accent), p.accent)
-    } else {
-        (Color32::TRANSPARENT, Stroke::new(1.0_f32, p.card_border), p.muted)
-    };
-    ui.add(
-        egui::Button::new(RichText::new(label).size(12.5).color(color))
-            .fill(fill)
-            .stroke(stroke)
-            .rounding(16.0),
-    )
-    .clicked()
+/// Flat on/off switch. Returns true when toggled this frame.
+fn toggle(ui: &mut egui::Ui, p: Palette, on: &mut bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(40.0, 22.0), Sense::click());
+    let mut changed = false;
+    if resp.clicked() {
+        *on = !*on;
+        changed = true;
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 11.0, mix(p.input_bg, p.accent_btn, t));
+    painter.rect_stroke(rect, 11.0, Stroke::new(1.0_f32, mix(p.muted, p.accent_btn, t)));
+    let x = rect.left() + 11.0 + (rect.width() - 22.0) * t;
+    painter.circle_filled(
+        egui::pos2(x, rect.center().y),
+        6.0,
+        mix(p.muted, egui::Color32::WHITE, t),
+    );
+    changed
 }
 
 fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selected: bool) -> bool {
@@ -325,11 +409,11 @@ fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selec
     let mut clicked = false;
 
     ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 5.0;
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(148.0, 92.0), egui::Sense::click());
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(148.0, 92.0), Sense::click());
         let painter = ui.painter();
 
-        painter.rect_filled(rect, 9.0, tp.bg);
+        painter.rect_filled(rect, 8.0, tp.bg);
 
         let side = egui::Rect::from_min_max(
             egui::pos2(rect.left() + 1.0, rect.top() + 1.0),
@@ -337,7 +421,7 @@ fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selec
         );
         painter.rect_filled(
             side,
-            egui::Rounding { nw: 8.0, ne: 0.0, sw: 8.0, se: 0.0 },
+            egui::Rounding { nw: 7.0, ne: 0.0, sw: 7.0, se: 0.0 },
             tp.sidebar,
         );
         for i in 0..3 {
@@ -382,14 +466,27 @@ fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selec
             );
         }
 
-        let (w, c) = if selected {
-            (2.0_f32, p.accent)
-        } else if resp.hovered() {
-            (1.5_f32, with_alpha(p.accent, 130))
-        } else {
-            (1.0_f32, p.card_border)
-        };
-        painter.rect_stroke(rect, 9.0, Stroke::new(w, c));
+        let t_sel = ui.ctx().animate_bool_with_time(resp.id, selected, 0.15);
+        let t_hov = ui
+            .ctx()
+            .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
+        let border = mix(mix(p.card_border, p.accent, 0.5 * t_hov), p.accent, t_sel);
+        painter.rect_stroke(rect, 8.0, Stroke::new(1.0 + t_sel, border));
+        if t_sel > 0.02 {
+            let c = egui::pos2(rect.right() - 12.0, rect.top() + 12.0);
+            painter.circle_filled(c, 8.0 * t_sel, p.accent_btn);
+            if t_sel > 0.7 {
+                let st = Stroke::new(1.6_f32, egui::Color32::WHITE);
+                painter.add(Shape::line(
+                    vec![
+                        egui::pos2(c.x - 3.2, c.y + 0.2),
+                        egui::pos2(c.x - 0.8, c.y + 2.6),
+                        egui::pos2(c.x + 3.4, c.y - 2.4),
+                    ],
+                    st,
+                ));
+            }
+        }
 
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -400,12 +497,10 @@ fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selec
 
         ui.label(
             RichText::new(label)
-                .size(12.0)
-                .strong()
-                .color(if selected { p.accent } else { p.muted }),
+                .size(12.5)
+                .color(if selected { p.text } else { p.muted }),
         );
     });
 
-    ui.add_space(6.0);
     clicked
 }

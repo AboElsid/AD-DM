@@ -23,7 +23,7 @@ pub async fn run_media(
     });
 
     let mut cmd = Command::new(ytdlp_path());
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
 
     #[cfg(windows)]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
@@ -49,6 +49,10 @@ pub async fn run_media(
         "3",
         "--newline",
         "--progress",
+        "--progress-template",
+        "download:ADDM_PROGRESS|%(progress._percent_str)s|%(progress.speed)s|%(progress.eta)s|%(progress._default_template)s",
+        "--print",
+        "before_dl:ADDM_TITLE:%(title)j",
         "--print",
         "after_move:FASTDM_FILE:%(filepath)s",
         "--concurrent-fragments",
@@ -94,7 +98,7 @@ pub async fn run_media(
         cmd.args(["--download-sections", &format!("*{}-{}", start, end), "--force-keyframes-at-cuts"]);
     }
 
-    cmd.arg(&task.url);
+    cmd.arg("--").arg(&task.url);
 
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -107,9 +111,20 @@ pub async fn run_media(
         }
     };
 
+    let errors = child.stderr.take().map(|stderr| tokio::spawn(async move {
+        let mut reader = BufReader::new(stderr).lines();
+        let mut last_error = String::new();
+        while let Ok(Some(line)) = reader.next_line().await {
+            if line.starts_with("ERROR:") {
+                last_error = line.chars().take(400).collect();
+            }
+        }
+        last_error
+    }));
+
     if let Some(stdout) = child.stdout.take() {
         let mut reader = BufReader::new(stdout).lines();
-        while let Ok(Some(line)) = reader.next_line().await {
+        loop {
             if cancel.load(Ordering::Relaxed) {
                 let _ = child.kill().await;
                 manager.update_task(&task_id, |t| {
@@ -126,23 +141,52 @@ pub async fn run_media(
                 });
                 return;
             }
-            if let Some(fp) = line.strip_prefix("FASTDM_FILE:") {
+            let line = match tokio::time::timeout(
+                std::time::Duration::from_millis(250),
+                reader.next_line(),
+            ).await {
+                Ok(Ok(Some(line))) => line,
+                Ok(_) => break,
+                Err(_) => continue,
+            };
+            if let Some(value) = line.strip_prefix("ADDM_TITLE:") {
+                if let Ok(title) = serde_json::from_str::<String>(value) {
+                    manager.update_task(&task_id, |t| {
+                        if t.title == "Fetching..." && !title.trim().is_empty() {
+                            t.title = title;
+                        }
+                    });
+                }
+            } else if let Some(fp) = line.strip_prefix("FASTDM_FILE:") {
                 let path_str = fp.trim().to_string();
                 manager.update_task(&task_id, |t| {
                     t.file_path = path_str;
                 });
-            } else if line.contains("[download]") && line.contains('%') {
-                if let Some(pct_str) = line.split_whitespace().find(|w| w.ends_with('%')) {
-                    if let Ok(pct) = pct_str.trim_end_matches('%').parse::<f64>() {
-                        manager.update_task(&task_id, |t| {
-                            t.progress = (pct / 100.0).clamp(0.0, 1.0);
-                            t.status = line.replace("[download]", "").trim().to_string();
-                        });
-                    }
+            } else if let Some(progress) = line.strip_prefix("ADDM_PROGRESS|") {
+                let values: Vec<_> = progress.splitn(4, '|').collect();
+                if let [percent, speed, eta, status] = values.as_slice() {
+                    manager.update_task(&task_id, |t| {
+                        if let Ok(percent) = percent.trim().trim_end_matches('%').parse::<f64>() {
+                            t.progress = (percent / 100.0).clamp(0.0, 1.0);
+                        }
+                        t.speed_bytes_per_sec = speed.parse::<f64>().ok()
+                            .filter(|speed| speed.is_finite() && *speed >= 0.0)
+                            .map(|speed| speed as u64);
+                        t.eta_seconds = eta.parse().ok();
+                        if t.progress >= 1.0 {
+                            t.speed_bytes_per_sec = None;
+                            t.eta_seconds = None;
+                            t.status = "Finalizing media...".into();
+                        } else {
+                            t.status = status.trim().to_owned();
+                        }
+                    });
                 }
             } else if line.contains("[Merger]") || line.contains("[ExtractAudio]") {
                 manager.update_task(&task_id, |t| {
                     t.progress = 1.0;
+                    t.speed_bytes_per_sec = None;
+                    t.eta_seconds = None;
                     t.status = "Merging & finalizing with FFmpeg...".into();
                 });
             }
@@ -158,10 +202,19 @@ pub async fn run_media(
             });
         }
         _ => {
+            let error = if let Some(errors) = errors {
+                errors.await.unwrap_or_default()
+            } else {
+                String::new()
+            };
             if !cancel.load(Ordering::Relaxed) && !pause.load(Ordering::Relaxed) {
                 manager.update_task(&task_id, |t| {
                     t.state = "paused".into();
-                    t.status = "Interrupted — click Resume to continue".into();
+                    t.status = if error.is_empty() {
+                        "Interrupted — click Resume to continue".into()
+                    } else {
+                        error
+                    };
                 });
             }
         }

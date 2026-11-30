@@ -28,8 +28,19 @@ pub async fn run_direct(
 
     let raw_name = url_filename(&task.url);
     let fname = safe_filename(&raw_name);
-    let final_path = PathBuf::from(&task.save_dir).join(&fname);
-    let part_path = PathBuf::from(&task.save_dir).join(format!("{}.fastdm.part", fname));
+    let destination = PathBuf::from(&task.save_dir);
+    let part_path = destination.join(format!(".{}.fastdm.part", task.id));
+    if let Err(error) = tokio::fs::create_dir_all(&destination).await {
+        manager.update_task(&task_id, |t| {
+            t.state = "error".into();
+            t.status = format!("File error: {error}");
+        });
+        return;
+    }
+    if task.legacy_partial && !part_path.exists() {
+        let legacy = destination.join(format!("{fname}.fastdm.part"));
+        let _ = tokio::fs::rename(legacy, &part_path).await;
+    }
 
     manager.update_task(&task_id, |t| {
         if t.title == "Fetching..." || t.title.starts_with("http") {
@@ -75,13 +86,18 @@ pub async fn run_direct(
         }
 
         let resp = match req.send().await {
-            Ok(r) if r.status().is_success() || r.status() == reqwest::StatusCode::PARTIAL_CONTENT => r,
-            Ok(r) if r.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && existing_bytes > 0 => {
-                let _ = tokio::fs::rename(&part_path, &final_path).await;
+            Ok(r) if matches!(r.status(), reqwest::StatusCode::OK | reqwest::StatusCode::PARTIAL_CONTENT) => r,
+            Ok(r) if r.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE => {
                 manager.update_task(&task_id, |t| {
-                    t.state = "done".into();
-                    t.progress = 1.0;
-                    t.status = format!("Completed  •  {}", format_bytes(existing_bytes));
+                    t.state = "paused".into();
+                    t.status = "Server rejected resume range; partial file kept".into();
+                });
+                return;
+            }
+            Ok(r) if matches!(r.status(), reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::GONE) => {
+                manager.update_task(&task_id, |t| {
+                    t.state = "paused".into();
+                    t.status = format!("Source unavailable (HTTP {}); partial file kept", r.status().as_u16());
                 });
                 return;
             }
@@ -103,9 +119,33 @@ pub async fn run_direct(
         };
 
         let is_partial = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+        if !is_partial && existing_bytes > 0 {
+            manager.update_task(&task_id, |t| {
+                t.state = "paused".into();
+                t.status = "Server did not support resuming; partial file kept".into();
+            });
+            return;
+        }
         let base_offset = if is_partial { existing_bytes } else { 0 };
         let content_len = resp.content_length().unwrap_or(0);
-        let total_size = if content_len > 0 { base_offset + content_len } else { 0 };
+        let total_size = if is_partial {
+            let range = resp.headers().get(reqwest::header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(parse_content_range);
+            let Some((_, _, total)) = range.filter(|(start, end, total)| {
+                *start == existing_bytes && *end < *total && *end >= *start
+                    && (content_len == 0 || *end - *start + 1 == content_len)
+            }) else {
+                manager.update_task(&task_id, |t| {
+                    t.state = "paused".into();
+                    t.status = "Invalid server resume range; partial file kept".into();
+                });
+                return;
+            };
+            total
+        } else {
+            content_len
+        };
 
         let mut file = match OpenOptions::new()
             .create(true)
@@ -166,6 +206,9 @@ pub async fn run_direct(
                     let elapsed = start.elapsed().as_secs_f64().max(0.1);
                     let speed = (session_bytes as f64 / elapsed) as u64;
                     manager.update_task(&task_id, |t| {
+                        t.speed_bytes_per_sec = Some(speed);
+                        t.eta_seconds = (total_size > 0 && speed > 0)
+                            .then(|| total_size.saturating_sub(downloaded) / speed);
                         if total_size > 0 {
                             t.progress = (downloaded as f64 / total_size as f64).clamp(0.0, 1.0);
                             let eta = (total_size.saturating_sub(downloaded)) / speed.max(1);
@@ -177,7 +220,7 @@ pub async fn run_direct(
                                 eta
                             );
                         } else {
-                            t.progress = 0.5;
+                            t.progress = 0.0;
                             t.status = format!("{}  •  {}/s", format_bytes(downloaded), format_bytes(speed));
                         }
                     });
@@ -190,7 +233,7 @@ pub async fn run_direct(
             }
         }
 
-        if stream_broken {
+        if stream_broken || (total_size > 0 && downloaded != total_size) {
             attempt += 1;
             if attempt > max_retries {
                 manager.update_task(&task_id, |t| {
@@ -200,15 +243,27 @@ pub async fn run_direct(
                 return;
             }
             manager.update_task(&task_id, |t| {
-                t.status = format!("Network hiccup — auto-resuming ({}/{})...", attempt, max_retries);
+                t.speed_bytes_per_sec = None;
+            t.eta_seconds = None;
+            t.status = format!("Network hiccup — auto-resuming ({}/{})...", attempt, max_retries);
             });
             tokio::time::sleep(Duration::from_secs(3)).await;
             continue;
         }
 
-        let _ = file.flush().await;
+        let flushed = file.sync_all().await;
         drop(file);
-        let _ = tokio::fs::rename(&part_path, &final_path).await;
+        let result = flushed.and_then(|()| finish_download(&part_path, &destination, &fname));
+        let final_path = match result {
+            Ok(path) => path,
+            Err(error) => {
+                manager.update_task(&task_id, |t| {
+                    t.state = "error".into();
+                    t.status = format!("Could not save file: {error}");
+                });
+                return;
+            }
+        };
 
         let fp = final_path.to_string_lossy().to_string();
         manager.update_task(&task_id, |t| {
@@ -230,4 +285,27 @@ fn url_filename(url: &str) -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or("downloaded_file")
         .to_string()
+}
+
+fn parse_content_range(range: &str) -> Option<(u64, u64, u64)> {
+    let (span, total) = range.strip_prefix("bytes ")?.split_once('/')?;
+    let (start, end) = span.split_once('-')?;
+    Some((start.parse().ok()?, end.parse().ok()?, total.parse().ok()?))
+}
+
+fn finish_download(part: &std::path::Path, dir: &std::path::Path, name: &str) -> std::io::Result<PathBuf> {
+    static PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = PUBLISH.lock().unwrap();
+    let name = std::path::Path::new(name);
+    let stem = name.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = name.extension().map(|ext| format!(".{}", ext.to_string_lossy())).unwrap_or_default();
+    let mut target = dir.join(name);
+    for index in 1.. {
+        if !target.try_exists()? {
+            std::fs::rename(part, &target)?;
+            return Ok(target);
+        }
+        target = dir.join(format!("{stem} ({index}){ext}"));
+    }
+    unreachable!()
 }
