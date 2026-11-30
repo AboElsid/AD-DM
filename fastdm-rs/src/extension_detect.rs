@@ -23,10 +23,6 @@ impl ExtensionReport {
     pub fn any_installed(&self) -> bool {
         self.browsers.iter().any(|b| b.installed)
     }
-
-    pub fn primary_missing_browser(&self) -> Option<&BrowserExtStatus> {
-        self.browsers.iter().find(|b| b.browser_found && !b.installed)
-    }
 }
 
 fn clean_windows_path(p: PathBuf) -> PathBuf {

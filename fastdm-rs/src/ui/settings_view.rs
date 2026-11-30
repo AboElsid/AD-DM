@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align, FontId, Layout, Margin, RichText, Sense, Shape, Stroke, Vec2};
 
-use crate::categories::{valid_component, Category};
 use crate::browser_session::CookieBrowser;
+use crate::categories::{valid_component, Category};
 use crate::extension_detect::{
     copy_extension_path, detect_extensions, open_browser_extensions_setup, open_extension_folder,
     ExtensionReport,
@@ -11,7 +11,8 @@ use crate::models::{AppLanguage, AppSettings, AppTheme, MAX_SPEED_LIMIT_KIB};
 use crate::network_settings::{self, ProxyMode};
 use crate::ui::arabic::{localize_quality, shape_arabic, tr};
 use crate::ui::theme::{
-    apply_theme, ghost_button, mix, paint_icon, palette, segmented, status_dot, with_alpha, Icon, Palette,
+    apply_theme, ghost_button, mix, paint_icon, palette, segmented, status_dot, with_alpha, Icon,
+    Palette,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub fn render_settings_view(
     open_wizard: &mut bool,
 ) {
     let lang = settings.language;
+    ui.data_mut(|data| data.insert_temp(egui::Id::new("settings_language"), lang));
     let mut changed = false;
     let mut rescan = false;
     let live_ext = manager.get_live_extension();
@@ -41,12 +43,21 @@ pub fn render_settings_view(
     let saved_id = egui::Id::new("settings_saved_at");
     let now = ui.input(|i| i.time);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(tr(lang, "Settings", "الإعدادات")).size(25.0).strong().color(p.text));
+        ui.label(
+            RichText::new(tr(lang, "Settings", "الإعدادات"))
+                .size(25.0)
+                .strong()
+                .color(p.text),
+        );
         let saved_at: Option<f64> = ui.data(|d| d.get_temp(saved_id));
         if let Some(at) = saved_at {
             let age = (now - at) as f32;
             if age < 2.2 {
-                let fade = if age < 1.4 { 1.0 } else { 1.0 - (age - 1.4) / 0.8 };
+                let fade = if age < 1.4 {
+                    1.0
+                } else {
+                    1.0 - (age - 1.4) / 0.8
+                };
                 let a = (fade.clamp(0.0, 1.0) * 255.0) as u8;
                 ui.add_space(8.0);
                 status_dot(ui, with_alpha(p.success, a));
@@ -63,15 +74,20 @@ pub fn render_settings_view(
 
     let section_id = egui::Id::new("settings_section");
     let mut section = ui.data(|data| data.get_temp(section_id).unwrap_or_default());
-    ui.horizontal_wrapped(|ui| {
+    super::reading_row(ui, lang, 32.0, true, |ui| {
         for (tab, en, ar) in [
             (SettingsSection::General, "General", "عام"),
             (SettingsSection::Downloads, "Downloads", "التحميلات"),
-            (SettingsSection::Queue, "Queue and history", "الطابور والسجل"),
+            (
+                SettingsSection::Queue,
+                "Queue and history",
+                "الطابور والسجل",
+            ),
             (SettingsSection::Connections, "Connections", "الاتصالات"),
         ] {
             let selected = section == tab;
-            let label = RichText::new(tr(lang, en, ar)).color(if selected { p.text } else { p.muted });
+            let label =
+                RichText::new(tr(lang, en, ar)).color(if selected { p.text } else { p.muted });
             if ui.selectable_label(selected, label).clicked() {
                 section = tab;
             }
@@ -509,88 +525,177 @@ fn schedule_settings(
     schedule: &mut crate::scheduler::QueueSchedule,
 ) -> bool {
     let before = *schedule;
-    group(ui, p, Icon::Clock, &tr(lang, "Queue schedule", "جدول التحميل"), |ui| {
-        row(
-            ui, p, &tr(lang, "Run on a schedule", "التشغيل وفق جدول"),
-            &tr(lang, "Times use your computer’s local clock.", "تتبع المواعيد الساعة المحلية لجهازك."),
-            !schedule.enabled, |ui| { toggle(ui, p, &mut schedule.enabled); },
-        );
-        if !schedule.enabled {
-            return;
-        }
+    group(
+        ui,
+        p,
+        Icon::Clock,
+        &tr(lang, "Queue schedule", "جدول التحميل"),
+        |ui| {
+            row(
+                ui,
+                p,
+                &tr(lang, "Run on a schedule", "التشغيل وفق جدول"),
+                &tr(
+                    lang,
+                    "Times use your computer’s local clock.",
+                    "تتبع المواعيد الساعة المحلية لجهازك.",
+                ),
+                !schedule.enabled,
+                |ui| {
+                    toggle(ui, p, &mut schedule.enabled);
+                },
+            );
+            if !schedule.enabled {
+                return;
+            }
 
-        row(ui, p, &tr(lang, "Start time", "وقت البدء"), "", false, |ui| {
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                time_control(ui, lang, &mut schedule.start_minute);
-            });
-        });
-        row(
-            ui, p, &tr(lang, "Set a stop time", "تحديد وقت الإيقاف"),
-            &tr(lang, "Unfinished downloads resume in the next window.", "تُستأنف التحميلات غير المكتملة في الفترة التالية."),
-            false, |ui| {
-                let mut has_stop = schedule.stop_minute.is_some();
-                if toggle(ui, p, &mut has_stop) {
-                    schedule.stop_minute = has_stop.then(|| (schedule.start_minute + 60) % 1440);
-                }
-                if let Some(stop) = &mut schedule.stop_minute {
+            row(
+                ui,
+                p,
+                &tr(lang, "Start time", "وقت البدء"),
+                "",
+                false,
+                |ui| {
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        time_control(ui, lang, stop);
-                    });
-                }
-            },
-        );
-        let hint = if schedule.valid() {
-            tr(lang, "Overnight windows follow the day they start.", "تتبع الفترات الممتدة بعد منتصف الليل يوم بدئها.")
-        } else {
-            tr(lang, "Select a day and use different start and stop times.", "اختر يوماً واجعل وقت البدء مختلفاً عن وقت الإيقاف.")
-        };
-        row(ui, p, &tr(lang, "Start on", "أيام البدء"), &hint, true, |ui| {
-            ui.allocate_ui_with_layout(
-                Vec2::new(252.0, 0.0), Layout::left_to_right(Align::Center), |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for (day, (en, ar)) in schedule.weekdays.iter_mut().zip([
-                            ("Mon", "الاثنين"), ("Tue", "الثلاثاء"), ("Wed", "الأربعاء"),
-                            ("Thu", "الخميس"), ("Fri", "الجمعة"), ("Sat", "السبت"), ("Sun", "الأحد"),
-                        ]) {
-                            ui.checkbox(day, tr(lang, en, ar));
-                        }
+                        time_control(ui, lang, &mut schedule.start_minute);
                     });
                 },
             );
-        });
-    });
+            row(
+                ui,
+                p,
+                &tr(lang, "Set a stop time", "تحديد وقت الإيقاف"),
+                &tr(
+                    lang,
+                    "Unfinished downloads resume in the next window.",
+                    "تُستأنف التحميلات غير المكتملة في الفترة التالية.",
+                ),
+                false,
+                |ui| {
+                    let mut has_stop = schedule.stop_minute.is_some();
+                    if toggle(ui, p, &mut has_stop) {
+                        schedule.stop_minute =
+                            has_stop.then(|| (schedule.start_minute + 60) % 1440);
+                    }
+                    if let Some(stop) = &mut schedule.stop_minute {
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            time_control(ui, lang, stop);
+                        });
+                    }
+                },
+            );
+            let hint = if schedule.valid() {
+                tr(
+                    lang,
+                    "Overnight windows follow the day they start.",
+                    "تتبع الفترات الممتدة بعد منتصف الليل يوم بدئها.",
+                )
+            } else {
+                tr(
+                    lang,
+                    "Select a day and use different start and stop times.",
+                    "اختر يوماً واجعل وقت البدء مختلفاً عن وقت الإيقاف.",
+                )
+            };
+            row(
+                ui,
+                p,
+                &tr(lang, "Start on", "أيام البدء"),
+                &hint,
+                true,
+                |ui| {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(252.0, 0.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                for (day, (en, ar)) in schedule.weekdays.iter_mut().zip([
+                                    ("Mon", "الاثنين"),
+                                    ("Tue", "الثلاثاء"),
+                                    ("Wed", "الأربعاء"),
+                                    ("Thu", "الخميس"),
+                                    ("Fri", "الجمعة"),
+                                    ("Sat", "السبت"),
+                                    ("Sun", "الأحد"),
+                                ]) {
+                                    ui.checkbox(day, tr(lang, en, ar));
+                                }
+                            });
+                        },
+                    );
+                },
+            );
+        },
+    );
     *schedule != before
 }
 
 #[cfg(windows)]
-fn startup_settings(ui: &mut egui::Ui, p: Palette, lang: AppLanguage, settings: &mut AppSettings) -> bool {
+fn startup_settings(
+    ui: &mut egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    settings: &mut AppSettings,
+) -> bool {
     let mut changed = false;
     let error_id = egui::Id::new("start_with_windows_error");
-    group(ui, p, Icon::Sliders, &tr(lang, "Startup", "بدء التشغيل"), |ui| {
-        let error = ui.data(|data| data.get_temp::<bool>(error_id).unwrap_or(false));
-        let hint = if error {
-            tr(lang, "Could not change the Windows startup registration.", "تعذّر تغيير تسجيل بدء التشغيل في ويندوز.")
-        } else {
-            tr(lang, "Launch AD-DM when you sign in to Windows.", "شغّل AD-DM عند تسجيل الدخول إلى ويندوز.")
-        };
-        row(ui, p, &tr(lang, "Start with Windows", "التشغيل مع ويندوز"), &hint, false, |ui| {
-            let mut value = settings.start_with_windows;
-            if toggle(ui, p, &mut value) {
-                let result = crate::startup::set_registered(value);
-                if result.is_ok() {
-                    settings.start_with_windows = value;
-                    changed = true;
-                }
-                ui.data_mut(|data| data.insert_temp(error_id, result.is_err()));
-                ui.ctx().request_repaint();
-            }
-        });
-        row(
-            ui, p, &tr(lang, "Start minimized to tray", "البدء مصغّراً إلى علبة النظام"),
-            &tr(lang, "Open AD-DM from its tray icon after launch.", "افتح AD-DM من أيقونته في علبة النظام بعد التشغيل."),
-            true, |ui| changed |= toggle(ui, p, &mut settings.start_minimized_to_tray),
-        );
-    });
+    group(
+        ui,
+        p,
+        Icon::Sliders,
+        &tr(lang, "Startup", "بدء التشغيل"),
+        |ui| {
+            let error = ui.data(|data| data.get_temp::<bool>(error_id).unwrap_or(false));
+            let hint = if error {
+                tr(
+                    lang,
+                    "Could not change the Windows startup registration.",
+                    "تعذّر تغيير تسجيل بدء التشغيل في ويندوز.",
+                )
+            } else {
+                tr(
+                    lang,
+                    "Launch AD-DM when you sign in to Windows.",
+                    "شغّل AD-DM عند تسجيل الدخول إلى ويندوز.",
+                )
+            };
+            row(
+                ui,
+                p,
+                &tr(lang, "Start with Windows", "التشغيل مع ويندوز"),
+                &hint,
+                false,
+                |ui| {
+                    let mut value = settings.start_with_windows;
+                    if toggle(ui, p, &mut value) {
+                        let result = crate::startup::set_registered(value);
+                        if result.is_ok() {
+                            settings.start_with_windows = value;
+                            changed = true;
+                        }
+                        ui.data_mut(|data| data.insert_temp(error_id, result.is_err()));
+                        ui.ctx().request_repaint();
+                    }
+                },
+            );
+            row(
+                ui,
+                p,
+                &tr(
+                    lang,
+                    "Start minimized to tray",
+                    "البدء مصغّراً إلى علبة النظام",
+                ),
+                &tr(
+                    lang,
+                    "Open AD-DM from its tray icon after launch.",
+                    "افتح AD-DM من أيقونته في علبة النظام بعد التشغيل.",
+                ),
+                true,
+                |ui| changed |= toggle(ui, p, &mut settings.start_minimized_to_tray),
+            );
+        },
+    );
     changed
 }
 
@@ -598,12 +703,20 @@ fn time_control(ui: &mut egui::Ui, lang: AppLanguage, minute_of_day: &mut u16) {
     let mut hour = (*minute_of_day / 60).min(23);
     let mut minute = *minute_of_day % 60;
     let hour_changed = ui
-        .add(egui::DragValue::new(&mut hour).range(0..=23).custom_formatter(|n, _| format!("{n:02.0}")))
+        .add(
+            egui::DragValue::new(&mut hour)
+                .range(0..=23)
+                .custom_formatter(|n, _| format!("{n:02.0}")),
+        )
         .on_hover_text(tr(lang, "Hour (24-hour clock)", "الساعة بنظام 24 ساعة"))
         .changed();
     ui.label(tr(lang, ":", ":"));
     let minute_changed = ui
-        .add(egui::DragValue::new(&mut minute).range(0..=59).custom_formatter(|n, _| format!("{n:02.0}")))
+        .add(
+            egui::DragValue::new(&mut minute)
+                .range(0..=59)
+                .custom_formatter(|n, _| format!("{n:02.0}")),
+        )
         .on_hover_text(tr(lang, "Minute", "الدقيقة"))
         .changed();
     if hour_changed || minute_changed {
@@ -611,60 +724,137 @@ fn time_control(ui: &mut egui::Ui, lang: AppLanguage, minute_of_day: &mut u16) {
     }
 }
 
-fn network_settings(ui: &mut egui::Ui, p: Palette, lang: AppLanguage, settings: &mut AppSettings) -> bool {
+fn network_settings(
+    ui: &mut egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    settings: &mut AppSettings,
+) -> bool {
     let mut changed = false;
-    group(ui, p, Icon::Globe, &tr(lang, "Network", "الشبكة"), |ui| {
-        let proxy = &mut settings.proxy;
-        row(
-            ui, p, &tr(lang, "Proxy", "الخادم الوكيل"),
-            &tr(lang, "Applies to new direct and media transfers.", "يُطبّق على التحميلات المباشرة وتحميلات الوسائط الجديدة."),
-            false, |ui| {
-                let before = proxy.mode;
-                egui::ComboBox::from_id_salt("network_proxy_mode")
-                    .width(140.0)
-                    .selected_text(proxy_mode_label(lang, proxy.mode))
-                    .show_ui(ui, |ui| {
-                        for mode in ProxyMode::ALL {
-                            ui.selectable_value(&mut proxy.mode, mode, proxy_mode_label(lang, mode));
-                        }
-                    });
-                changed |= before != proxy.mode;
-            },
-        );
-        if proxy.mode.manual() {
+    group(
+        ui,
+        p,
+        Icon::Globe,
+        &tr(lang, "Network", "الشبكة"),
+        |ui| {
+            let proxy = &mut settings.proxy;
             row(
-                ui, p, &tr(lang, "Proxy host and port", "عنوان الخادم الوكيل والمنفذ"),
-                &tr(lang, "Enter the host name or IP address and port.", "أدخل اسم المضيف أو عنوان IP ورقم المنفذ."),
-                false, |ui| {
-                    changed |= ui.add(egui::DragValue::new(&mut proxy.port).range(1..=u16::MAX)).changed();
-                    changed |= ui.add(egui::TextEdit::singleline(&mut proxy.host).desired_width(150.0)
-                        .char_limit(255)).changed();
+                ui,
+                p,
+                &tr(lang, "Proxy", "الخادم الوكيل"),
+                &tr(
+                    lang,
+                    "Applies to new direct and media transfers.",
+                    "يُطبّق على التحميلات المباشرة وتحميلات الوسائط الجديدة.",
+                ),
+                false,
+                |ui| {
+                    let before = proxy.mode;
+                    egui::ComboBox::from_id_salt("network_proxy_mode")
+                        .width(140.0)
+                        .selected_text(proxy_mode_label(lang, proxy.mode))
+                        .show_ui(ui, |ui| {
+                            for mode in ProxyMode::ALL {
+                                ui.selectable_value(
+                                    &mut proxy.mode,
+                                    mode,
+                                    proxy_mode_label(lang, mode),
+                                );
+                            }
+                        });
+                    changed |= before != proxy.mode;
                 },
             );
-            row(ui, p, &tr(lang, "Proxy username", "اسم مستخدم الخادم الوكيل"),
-                &tr(lang, "Optional", "اختياري"), false, |ui| {
-                    changed |= ui.add(egui::TextEdit::singleline(&mut proxy.username)
-                        .desired_width(210.0).char_limit(255)).changed();
+            if proxy.mode.manual() {
+                row(
+                    ui,
+                    p,
+                    &tr(lang, "Proxy host and port", "عنوان الخادم الوكيل والمنفذ"),
+                    &tr(
+                        lang,
+                        "Enter the host name or IP address and port.",
+                        "أدخل اسم المضيف أو عنوان IP ورقم المنفذ.",
+                    ),
+                    false,
+                    |ui| {
+                        changed |= ui
+                            .add(egui::DragValue::new(&mut proxy.port).range(1..=u16::MAX))
+                            .changed();
+                        changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut proxy.host)
+                                    .desired_width(150.0)
+                                    .char_limit(255),
+                            )
+                            .changed();
+                    },
+                );
+                row(
+                    ui,
+                    p,
+                    &tr(lang, "Proxy username", "اسم مستخدم الخادم الوكيل"),
+                    &tr(lang, "Optional", "اختياري"),
+                    false,
+                    |ui| {
+                        changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut proxy.username)
+                                    .desired_width(210.0)
+                                    .char_limit(255),
+                            )
+                            .changed();
+                    },
+                );
+                row(
+                    ui,
+                    p,
+                    &tr(lang, "Proxy password", "كلمة مرور الخادم الوكيل"),
+                    &tr(lang, "Optional", "اختياري"),
+                    false,
+                    |ui| {
+                        changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut proxy.password)
+                                    .password(true)
+                                    .desired_width(210.0)
+                                    .char_limit(255),
+                            )
+                            .changed();
+                    },
+                );
+            }
+            let valid = network_settings::user_agent(&settings.custom_user_agent).is_ok();
+            let hint = if valid {
+                tr(
+                    lang,
+                    "Leave blank to use the default User-Agent.",
+                    "اتركه فارغاً لاستخدام وكيل المستخدم الافتراضي.",
+                )
+            } else {
+                tr(
+                    lang,
+                    "Enter a valid single-line User-Agent.",
+                    "أدخل قيمة صالحة من سطر واحد لوكيل المستخدم.",
+                )
+            };
+            row(
+                ui,
+                p,
+                &tr(lang, "Custom User-Agent", "وكيل مستخدم مخصص"),
+                &hint,
+                true,
+                |ui| {
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut settings.custom_user_agent)
+                                .desired_width(210.0)
+                                .char_limit(1024),
+                        )
+                        .changed();
                 },
             );
-            row(ui, p, &tr(lang, "Proxy password", "كلمة مرور الخادم الوكيل"),
-                &tr(lang, "Optional", "اختياري"), false, |ui| {
-                    changed |= ui.add(egui::TextEdit::singleline(&mut proxy.password)
-                        .password(true).desired_width(210.0).char_limit(255)).changed();
-                },
-            );
-        }
-        let valid = network_settings::user_agent(&settings.custom_user_agent).is_ok();
-        let hint = if valid {
-            tr(lang, "Leave blank to use the default User-Agent.", "اتركه فارغاً لاستخدام وكيل المستخدم الافتراضي.")
-        } else {
-            tr(lang, "Enter a valid single-line User-Agent.", "أدخل قيمة صالحة من سطر واحد لوكيل المستخدم.")
-        };
-        row(ui, p, &tr(lang, "Custom User-Agent", "وكيل مستخدم مخصص"), &hint, true, |ui| {
-            changed |= ui.add(egui::TextEdit::singleline(&mut settings.custom_user_agent)
-                .desired_width(210.0).char_limit(1024)).changed();
-        });
-    });
+        },
+    );
     changed
 }
 
@@ -692,32 +882,67 @@ fn ytdlp_status(lang: AppLanguage, state: &crate::ytdlp_update::UpdateState) -> 
     use crate::ytdlp_update::UpdateStatus;
 
     let status = match state.status {
-        UpdateStatus::CheckingVersion => tr(lang, "Reading installed version…", "جارٍ قراءة الإصدار المثبّت…"),
+        UpdateStatus::CheckingVersion => tr(
+            lang,
+            "Reading installed version…",
+            "جارٍ قراءة الإصدار المثبّت…",
+        ),
         UpdateStatus::Ready => String::new(),
         UpdateStatus::Missing => tr(lang, "yt-dlp was not found.", "لم يتم العثور على yt-dlp."),
-        UpdateStatus::CheckingRelease => tr(lang, "Checking the latest release…", "جارٍ التحقق من أحدث إصدار…"),
+        UpdateStatus::CheckingRelease => tr(
+            lang,
+            "Checking the latest release…",
+            "جارٍ التحقق من أحدث إصدار…",
+        ),
         UpdateStatus::Downloading { received, total } => {
             let progress = match total {
                 Some(total) if total > 0 => format!("{}%", received * 100 / total),
                 _ => crate::config::format_bytes(received),
             };
-            tr(lang, &format!("Downloading… {progress}"), &format!("جارٍ التنزيل… {progress}"))
+            tr(
+                lang,
+                &format!("Downloading… {progress}"),
+                &format!("جارٍ التنزيل… {progress}"),
+            )
         }
-        UpdateStatus::Verifying => tr(lang, "Verifying the download…", "جارٍ التحقق من الملف المنزّل…"),
+        UpdateStatus::Verifying => tr(
+            lang,
+            "Verifying the download…",
+            "جارٍ التحقق من الملف المنزّل…",
+        ),
         UpdateStatus::UpToDate => tr(lang, "Already up to date.", "الإصدار محدّث بالفعل."),
         UpdateStatus::Updated => tr(lang, "Update installed.", "تم تثبيت التحديث."),
-        UpdateStatus::Failed => tr(lang, "Could not update yt-dlp. Try again.", "تعذّر تحديث yt-dlp. حاول مجدداً."),
+        UpdateStatus::Failed => tr(
+            lang,
+            "Could not update yt-dlp. Try again.",
+            "تعذّر تحديث yt-dlp. حاول مجدداً.",
+        ),
     };
     match (&state.version, status.is_empty()) {
-        (Some(version), true) => tr(lang, &format!("Version {version}"), &format!("الإصدار {version}")),
-        (Some(version), false) => format!("{}  ·  {status}", tr(lang, &format!("Version {version}"), &format!("الإصدار {version}"))),
+        (Some(version), true) => tr(
+            lang,
+            &format!("Version {version}"),
+            &format!("الإصدار {version}"),
+        ),
+        (Some(version), false) => format!(
+            "{}  ·  {status}",
+            tr(
+                lang,
+                &format!("Version {version}"),
+                &format!("الإصدار {version}")
+            )
+        ),
         (None, _) => status,
     }
 }
 
 /// Group heading above a flat card that holds the rows.
 fn group(ui: &mut egui::Ui, p: Palette, icon: Icon, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal(|ui| {
+    let lang = ui.data(|data| {
+        data.get_temp::<AppLanguage>(egui::Id::new("settings_language"))
+            .unwrap_or_default()
+    });
+    super::reading_row(ui, lang, 21.0, false, |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
         paint_icon(ui.painter(), icon, rect.center(), 6.5, p.muted);
@@ -736,7 +961,7 @@ fn group(ui: &mut egui::Ui, p: Palette, icon: Icon, title: &str, body: impl FnOn
         });
 }
 
-/// One settings row: title + hint on the left, the control on the right.
+/// Align the label and its control with the screen’s reading direction.
 fn row(
     ui: &mut egui::Ui,
     p: Palette,
@@ -748,16 +973,32 @@ fn row(
     let bg_idx = ui.painter().add(Shape::Noop);
     let top = ui.cursor().top();
     ui.add_space(12.0);
-    ui.horizontal(|ui| {
+    let lang = ui.data(|data| {
+        data.get_temp::<AppLanguage>(egui::Id::new("settings_language"))
+            .unwrap_or_default()
+    });
+    let rtl = lang == AppLanguage::Arabic;
+    super::reading_row(ui, lang, 32.0, false, |ui| {
         let left_w = (ui.available_width() * 0.5).max(180.0);
-        ui.allocate_ui_with_layout(Vec2::new(left_w, 0.0), Layout::top_down(Align::Min), |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new(title).size(13.5).color(p.text));
-            if !hint.is_empty() {
-                ui.label(RichText::new(hint).size(12.0).color(p.muted));
-            }
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), control);
+        ui.allocate_ui_with_layout(
+            Vec2::new(left_w, 0.0),
+            Layout::top_down(if rtl { Align::Max } else { Align::Min }),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(RichText::new(title).size(13.5).color(p.text));
+                if !hint.is_empty() {
+                    ui.label(RichText::new(hint).size(12.0).color(p.muted));
+                }
+            },
+        );
+        ui.with_layout(
+            if rtl {
+                Layout::left_to_right(Align::Center)
+            } else {
+                Layout::right_to_left(Align::Center)
+            },
+            control,
+        );
     });
     ui.add_space(12.0);
     {
@@ -777,8 +1018,11 @@ fn row(
     }
     if !last {
         let r = ui.available_rect_before_wrap();
-        ui.painter()
-            .hline(r.x_range(), r.top(), Stroke::new(1.0_f32, with_alpha(p.card_border, 160)));
+        ui.painter().hline(
+            r.x_range(),
+            r.top(),
+            Stroke::new(1.0_f32, with_alpha(p.card_border, 160)),
+        );
     }
 }
 
@@ -796,7 +1040,11 @@ fn toggle(ui: &mut egui::Ui, p: Palette, on: &mut bool) -> bool {
     let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
     let painter = ui.painter();
     painter.rect_filled(rect, 11.0, mix(p.input_bg, p.accent_btn, t));
-    painter.rect_stroke(rect, 11.0, Stroke::new(1.0_f32, mix(p.muted, p.accent_btn, t)));
+    painter.rect_stroke(
+        rect,
+        11.0,
+        Stroke::new(1.0_f32, mix(p.muted, p.accent_btn, t)),
+    );
     let x = rect.left() + 11.0 + (rect.width() - 22.0) * t;
     painter.circle_filled(
         egui::pos2(x, rect.center().y),
@@ -823,13 +1071,22 @@ fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selec
         );
         painter.rect_filled(
             side,
-            egui::Rounding { nw: 7.0, ne: 0.0, sw: 7.0, se: 0.0 },
+            egui::Rounding {
+                nw: 7.0,
+                ne: 0.0,
+                sw: 7.0,
+                se: 0.0,
+            },
             tp.sidebar,
         );
         for i in 0..3 {
             let y = side.top() + 22.0 + i as f32 * 12.0;
             let w = if i == 0 { 22.0 } else { 16.0 };
-            let col = if i == 0 { tp.accent } else { with_alpha(tp.muted, 90) };
+            let col = if i == 0 {
+                tp.accent
+            } else {
+                with_alpha(tp.muted, 90)
+            };
             painter.rect_filled(
                 egui::Rect::from_min_size(egui::pos2(side.left() + 8.0, y), egui::vec2(w, 4.0)),
                 2.0,
@@ -837,7 +1094,10 @@ fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selec
             );
         }
         painter.rect_filled(
-            egui::Rect::from_min_size(egui::pos2(side.left() + 8.0, side.top() + 7.0), egui::vec2(10.0, 10.0)),
+            egui::Rect::from_min_size(
+                egui::pos2(side.left() + 8.0, side.top() + 7.0),
+                egui::vec2(10.0, 10.0),
+            ),
             3.0,
             tp.accent_btn,
         );
@@ -851,7 +1111,10 @@ fn theme_tile(ui: &mut egui::Ui, p: Palette, theme: AppTheme, label: &str, selec
             painter.rect_filled(card, 5.0, tp.card);
             painter.rect_stroke(card, 5.0, Stroke::new(1.0_f32, tp.card_border));
             painter.rect_filled(
-                egui::Rect::from_min_size(egui::pos2(card.left() + 6.0, card.top() + 7.0), egui::vec2(34.0, 4.0)),
+                egui::Rect::from_min_size(
+                    egui::pos2(card.left() + 6.0, card.top() + 7.0),
+                    egui::vec2(34.0, 4.0),
+                ),
                 2.0,
                 with_alpha(tp.text, 150),
             );

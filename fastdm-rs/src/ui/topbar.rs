@@ -3,26 +3,34 @@ use eframe::egui::{self, Color32, FontId, Margin, RichText, Stroke, Vec2};
 use crate::models::AppLanguage;
 use crate::ui::arabic::tr;
 use crate::ui::theme::{paint_icon, paint_logo, with_alpha, Icon, Palette};
+use crate::ui::NavTab;
 
-/// Native window controls and queue progress.
-pub fn render_titlebar(
+pub(super) struct TopBarActions {
+    pub open_folder: bool,
+    pub extension_setup: bool,
+}
+
+pub(super) fn render_titlebar(
     ctx: &egui::Context,
     p: Palette,
-    overall: f32,
-    speed_text: &str,
     lang: AppLanguage,
+    active: &mut NavTab,
     schedule: Option<bool>,
-) {
+) -> TopBarActions {
+    let mut actions = TopBarActions {
+        open_folder: false,
+        extension_setup: false,
+    };
+    let rtl = lang == AppLanguage::Arabic;
     egui::TopBottomPanel::top("addm_titlebar")
-        .exact_height(40.0)
+        .exact_height(53.0)
         .frame(
             egui::Frame::none()
                 .fill(p.sidebar)
-                .inner_margin(Margin::same(0.0)),
+                .inner_margin(Margin::ZERO),
         )
         .show(ctx, |ui| {
             let bar = ui.max_rect();
-
             let drag = ui.interact(
                 bar,
                 egui::Id::new("titlebar_drag"),
@@ -32,33 +40,63 @@ pub fn render_titlebar(
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
             if drag.double_clicked() {
-                let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+                toggle_maximize(ctx);
             }
-
-            ui.horizontal_centered(|ui| {
+            ui.with_layout(super::reading_order(lang), |ui| {
                 ui.add_space(14.0);
-                paint_logo(ui, p.accent, 20.0);
-                ui.add_space(2.0);
-                ui.label(RichText::new("AD-DM").size(13.5).strong().color(p.text));
-                ui.label(RichText::new("4.0").size(11.0).color(p.muted));
+                paint_logo(ui, p.accent_btn, 24.0);
+                ui.label(RichText::new("AD-DM").size(16.0).strong().color(p.text));
+                ui.add_space(12.0);
+                for (tab, en, ar) in [
+                    (NavTab::All, "Downloads", "التحميلات"),
+                    (NavTab::History, "History", "السجل"),
+                    (NavTab::Settings, "Settings", "الإعدادات"),
+                ] {
+                    let label = tr(lang, en, ar);
+                    if nav_tab(ui, p, &label, *active == tab) {
+                        *active = tab;
+                    }
+                }
+                ui.menu_button(tr(lang, "More", "المزيد"), |ui| {
+                    if ui
+                        .button(tr(lang, "Open downloads folder", "فتح مجلد التحميلات"))
+                        .clicked()
+                    {
+                        actions.open_folder = true;
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button(tr(lang, "Browser extension", "إضافة المتصفح"))
+                        .clicked()
+                    {
+                        actions.extension_setup = true;
+                        ui.close_menu();
+                    }
+                    if ui.button(tr(lang, "About AD-DM", "عن AD-DM")).clicked() {
+                        *active = NavTab::About;
+                        ui.close_menu();
+                    }
+                });
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let controls = if rtl {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                } else {
+                    egui::Layout::right_to_left(egui::Align::Center)
+                };
+                ui.with_layout(controls, |ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     if win_btn(ui, p, lang, WinBtn::Close) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                     if win_btn(ui, p, lang, WinBtn::Maximize) {
-                        let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+                        toggle_maximize(ctx);
                     }
                     if win_btn(ui, p, lang, WinBtn::Minimize) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                     }
-                    ui.add_space(14.0);
                     if let Some(open) = schedule {
                         let (rect, response) =
-                            ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::hover());
+                            ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
                         paint_icon(
                             ui.painter(),
                             Icon::Clock,
@@ -66,50 +104,68 @@ pub fn render_titlebar(
                             7.0,
                             if open { p.accent } else { p.muted },
                         );
-                        let hint = if open {
+                        response.on_hover_text(if open {
                             tr(
                                 lang,
                                 "Scheduled queue can run now",
-                                "يمكن تشغيل قائمة التحميل المجدولة الآن",
+                                "قائمة التحميل المجدولة متاحة الآن",
                             )
                         } else {
                             tr(lang, "Waiting for schedule", "في انتظار الموعد المجدول")
-                        };
-                        response.on_hover_text(hint);
-                        ui.add_space(8.0);
-                    }
-                    if overall > 0.0 {
-                        ui.label(
-                            RichText::new(format!(
-                                "{}  ·  {:.0}%",
-                                speed_text,
-                                overall.clamp(0.0, 1.0) * 100.0
-                            ))
-                            .font(FontId::monospace(12.0))
-                            .color(p.accent),
-                        );
+                        });
                     }
                 });
             });
-
-            let painter = ui.painter();
-            painter.hline(
+            ui.painter().hline(
                 bar.x_range(),
                 bar.bottom() - 0.5,
                 Stroke::new(1.0_f32, p.card_border),
             );
-            if overall > 0.0 {
-                let w = (bar.width() * overall.clamp(0.0, 1.0)).max(6.0);
-                painter.rect_filled(
-                    egui::Rect::from_min_size(
-                        egui::pos2(bar.left(), bar.bottom() - 2.5),
-                        Vec2::new(w, 2.5),
-                    ),
-                    1.2,
-                    p.accent2,
-                );
-            }
         });
+    actions
+}
+
+fn nav_tab(ui: &mut egui::Ui, p: Palette, label: &str, active: bool) -> bool {
+    let font = FontId::proportional(14.0);
+    let width = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text)
+        .size()
+        .x
+        + 24.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 49.0), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label)
+    });
+    if response.hovered() || response.has_focus() {
+        ui.painter()
+            .rect_filled(rect.shrink2(Vec2::new(0.0, 5.0)), 6.0, p.card_hover);
+    }
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        font,
+        if active { p.text } else { p.muted },
+    );
+    if active {
+        ui.painter().rect_filled(
+            egui::Rect::from_center_size(
+                egui::pos2(rect.center().x, rect.bottom()),
+                Vec2::new(width - 10.0, 3.0),
+            ),
+            1.5,
+            p.accent2,
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+fn toggle_maximize(ctx: &egui::Context) {
+    let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
 }
 
 enum WinBtn {

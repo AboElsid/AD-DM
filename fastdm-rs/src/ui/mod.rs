@@ -13,7 +13,6 @@ pub(crate) use tray::show_native_window;
 pub mod arabic;
 pub mod downloads_view;
 pub mod settings_view;
-pub mod sidebar;
 pub mod theme;
 pub mod topbar;
 
@@ -22,17 +21,16 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Margin};
 
-use crate::config::{format_bytes, is_media_url};
+use crate::config::is_media_url;
 use crate::extension_detect::{detect_extensions, ExtensionReport};
 use crate::manager::DownloadManager;
-use crate::models::AppSettings;
+use crate::models::{AppLanguage, AppSettings};
 use crate::ui::about_view::render_about_view;
 use crate::ui::downloads_view::{render_downloads_view, ComposerState, QueueView};
 use crate::ui::settings_view::render_settings_view;
-use crate::ui::sidebar::render_rail;
 use crate::ui::theme::{apply_theme, palette};
 use crate::ui::topbar::render_titlebar;
-use extension_ui::{render_extension_strip, render_extension_wizard};
+use extension_ui::render_extension_wizard;
 
 #[derive(PartialEq, Clone, Copy)]
 pub enum NavTab {
@@ -154,14 +152,30 @@ impl eframe::App for AdDmApp {
         ctx.request_repaint_after(Duration::from_millis(120));
         self.check_clipboard();
         #[cfg(windows)]
-        let dropped = self.native_drop.as_ref().map_or_else(Vec::new, native_drop::NativeDrop::take);
+        let dropped = self
+            .native_drop
+            .as_ref()
+            .map_or_else(Vec::new, native_drop::NativeDrop::take);
         #[cfg(not(windows))]
-        let dropped = ctx.input(|input| input.raw.dropped_files.iter().filter_map(|file| {
-            file.path.clone().map(crate::link_import::ImportSource::File).or_else(|| {
-                file.bytes.as_ref().map(|data| crate::link_import::ImportSource::Text(
-                    String::from_utf8_lossy(data).into_owned()))
-            })
-        }).collect::<Vec<_>>());
+        let dropped = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| {
+                    file.path
+                        .clone()
+                        .map(crate::link_import::ImportSource::File)
+                        .or_else(|| {
+                            file.bytes.as_ref().map(|data| {
+                                crate::link_import::ImportSource::Text(
+                                    String::from_utf8_lossy(data).into_owned(),
+                                )
+                            })
+                        })
+                })
+                .collect::<Vec<_>>()
+        });
         if !dropped.is_empty() {
             self.active_tab = NavTab::All;
             self.importer.add(dropped);
@@ -189,37 +203,33 @@ impl eframe::App for AdDmApp {
         }
 
         let p = palette(self.settings.theme);
-        let active_cnt = state.tasks.iter().filter(|t| t.state == "running").count();
-
-        let overall = if active_cnt == 0 {
-            0.0
-        } else {
-            state
-                .tasks
-                .iter()
-                .filter(|t| t.state == "running")
-                .map(|t| t.progress as f32)
-                .sum::<f32>()
-                / active_cnt as f32
-        };
-        let speed: u64 = state.tasks.iter().filter_map(|t| t.speed_bytes_per_sec).sum();
-        let speed_text = if speed > 0 { format!("{}/s", format_bytes(speed)) } else { "—".into() };
-
-        render_titlebar(
-            ctx, p, overall, &speed_text, self.settings.language,
-            self.settings.schedule.enabled.then(|| self.manager.schedule_open()),
+        let actions = render_titlebar(
+            ctx,
+            p,
+            self.settings.language,
+            &mut self.active_tab,
+            self.settings
+                .schedule
+                .enabled
+                .then(|| self.manager.schedule_open()),
         );
-
-        let mut open_dir = false;
-        render_rail(ctx, p, self.settings.language, &mut self.active_tab, active_cnt, &mut open_dir);
-        if open_dir {
-            let _ = std::process::Command::new("explorer").arg(&state.download_dir).spawn();
+        if actions.open_folder {
+            let _ = open_saved_path(std::path::Path::new(&state.download_dir), true);
+        }
+        if actions.extension_setup {
+            self.show_ext_wizard = true;
+        }
+        if ctx.input_mut(|input| {
+            input.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::N,
+            ))
+        }) {
+            self.active_tab = NavTab::All;
+            self.composer.open(self.settings.default_quality.clone());
         }
 
-        let avail_w = ctx.available_rect().width();
-        let side = ((avail_w - 1180.0) / 2.0).max(0.0) + 20.0;
-
-        let mut dismiss_banner = false;
+        let side = ((ctx.available_rect().width() - 1440.0) / 2.0).max(0.0) + 18.0;
         let mut history_requeued = false;
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(p.bg).inner_margin(Margin {
@@ -231,21 +241,6 @@ impl eframe::App for AdDmApp {
             .show(ctx, |ui| match self.active_tab {
                 NavTab::All => {
                     self.importer.status(ui, p, self.settings.language);
-                    if !ext_connected
-                        && !self.settings.ext_banner_dismissed
-                        && self.ext_report.ext_dir.is_some()
-                    {
-                        render_extension_strip(
-                            ui,
-                            p,
-                            self.settings.language,
-                            &self.ext_report,
-                            &mut self.show_ext_wizard,
-                            &mut dismiss_banner,
-                            &mut self.ext_copied_flash,
-                        );
-                        ui.add_space(12.0);
-                    }
                     if render_downloads_view(
                         ui,
                         p,
@@ -260,7 +255,11 @@ impl eframe::App for AdDmApp {
                 }
                 NavTab::History => {
                     history_requeued = self.history.show(
-                        ui, p, self.settings.language, &self.manager, &self.rt_handle,
+                        ui,
+                        p,
+                        self.settings.language,
+                        &self.manager,
+                        &self.rt_handle,
                     );
                 }
                 NavTab::Settings => {
@@ -287,22 +286,26 @@ impl eframe::App for AdDmApp {
 
         if self.queue_view.take_import_request() {
             if let Some(files) = rfd::FileDialog::new()
-                .add_filter(crate::ui::arabic::tr(self.settings.language, "Link files", "ملفات الروابط"), &["txt", "csv"])
+                .add_filter(
+                    crate::ui::arabic::tr(self.settings.language, "Link files", "ملفات الروابط"),
+                    &["txt", "csv"],
+                )
                 .pick_files()
             {
-                self.importer.add(files.into_iter().map(crate::link_import::ImportSource::File).collect());
+                self.importer.add(
+                    files
+                        .into_iter()
+                        .map(crate::link_import::ImportSource::File)
+                        .collect(),
+                );
             }
         }
         let requests = self.composer.show(ctx, p, self.settings.language);
         if !requests.is_empty() {
             let _guard = self.rt_handle.enter();
-            self.manager.enqueue_batch(requests);
-            self.queue_view.show_all();
-        }
-
-        if dismiss_banner {
-            self.settings.ext_banner_dismissed = true;
-            self.manager.save_settings(self.settings.clone());
+            let ids = self.manager.enqueue_batch(requests);
+            self.active_tab = NavTab::All;
+            self.queue_view.show_added(ids.into_iter().next());
         }
 
         if self.show_ext_wizard {
@@ -317,6 +320,54 @@ impl eframe::App for AdDmApp {
             );
         }
         #[cfg(windows)]
-        self.power_dialog.show(ctx, self.settings.language, &self.manager);
+        self.power_dialog
+            .show(ctx, self.settings.language, &self.manager);
+    }
+}
+
+pub(super) fn reading_row<R>(
+    ui: &mut egui::Ui,
+    lang: AppLanguage,
+    height: f32,
+    wrap: bool,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let mut rect = ui.available_rect_before_wrap();
+    rect.max.y = rect.min.y + height;
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(reading_order(lang).with_main_wrap(wrap)),
+        body,
+    )
+}
+
+pub(super) fn reading_order(lang: AppLanguage) -> egui::Layout {
+    if lang == AppLanguage::Arabic {
+        egui::Layout::right_to_left(egui::Align::Center)
+    } else {
+        egui::Layout::left_to_right(egui::Align::Center)
+    }
+}
+
+pub(super) fn open_saved_path(path: &std::path::Path, folder: bool) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        if folder {
+            crate::completion::open_folder(path)
+        } else {
+            crate::completion::open_file(path)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = folder;
+        let command = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(command).arg(path).spawn()?;
+        Ok(())
     }
 }

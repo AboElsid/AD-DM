@@ -184,7 +184,7 @@ impl HistoryView {
         let file = Path::new(&task.file_path);
         match action {
             HistoryAction::OpenFile => {
-                if !file.is_file() || open_path(file, false).is_err() {
+                if !file.is_file() || super::open_saved_path(file, false).is_err() {
                     self.notice = Some(Notice::OpenFailed);
                 }
             }
@@ -193,7 +193,7 @@ impl HistoryView {
                     .parent()
                     .filter(|path| path.is_dir())
                     .unwrap_or_else(|| Path::new(&task.save_dir));
-                if !folder.is_dir() || open_path(folder, true).is_err() {
+                if !folder.is_dir() || super::open_saved_path(folder, true).is_err() {
                     self.notice = Some(Notice::OpenFailed);
                 }
             }
@@ -361,27 +361,5 @@ fn repeat_request(task: &DownloadTask) -> DownloadRequest {
         filename_hint: task.filename_hint.clone(),
         requires_browser_session: task.requires_browser_session,
         ..Default::default()
-    }
-}
-
-fn open_path(path: &Path, folder: bool) -> anyhow::Result<()> {
-    #[cfg(windows)]
-    {
-        if folder {
-            crate::completion::open_folder(path)
-        } else {
-            crate::completion::open_file(path)
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = folder;
-        let command = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        std::process::Command::new(command).arg(path).spawn()?;
-        Ok(())
     }
 }

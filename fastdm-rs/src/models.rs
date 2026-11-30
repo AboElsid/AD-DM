@@ -9,7 +9,7 @@ pub enum AppTheme {
 
 impl Default for AppTheme {
     fn default() -> Self {
-        Self::OledBlack
+        Self::LightFluent
     }
 }
 
@@ -89,7 +89,7 @@ impl Default for AppSettings {
             .to_string_lossy()
             .to_string();
         Self {
-            theme: AppTheme::OledBlack,
+            theme: AppTheme::default(),
             language: AppLanguage::English,
             download_dir: dir,
             default_quality: "Best Available".to_string(),

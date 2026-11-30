@@ -10,66 +10,6 @@ use crate::models::AppLanguage;
 use crate::ui::arabic::tr;
 use crate::ui::theme::{gradient_button, status_dot, with_alpha, Palette};
 
-pub(super) fn render_extension_strip(
-    ui: &mut egui::Ui,
-    p: Palette,
-    lang: AppLanguage,
-    ext_report: &ExtensionReport,
-    show_wizard: &mut bool,
-    dismiss_banner: &mut bool,
-    copied_flash: &mut Option<Instant>,
-) {
-    let ext_dir = ext_report.ext_dir.clone();
-    egui::Frame::none()
-        .fill(p.card)
-        .stroke(egui::Stroke::new(1.0_f32, p.card_border))
-        .rounding(10.0)
-        .inner_margin(Margin::symmetric(16.0, 10.0))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                status_dot(ui, p.accent);
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(tr(
-                        lang,
-                        "Connect your browser extension to download directly from YouTube & any site.",
-                        "اربط إضافة المتصفح للتحميل المباشر من يوتيوب وأي موقع بضغطة واحدة.",
-                    ))
-                    .size(13.0)
-                    .color(p.text),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let close_btn = egui::Button::new(
-                        egui::RichText::new("×").size(15.0).color(p.muted),
-                    )
-                    .frame(false);
-                    if ui.add(close_btn).clicked() {
-                        *dismiss_banner = true;
-                    }
-                    ui.add_space(4.0);
-                    if gradient_button(
-                        ui,
-                        p,
-                        &tr(lang, "Connect Browser", "ربط المتصفح"),
-                        egui::vec2(140.0, 30.0),
-                    )
-                    .clicked()
-                    {
-                        if let Some(browser) = ext_report.primary_missing_browser() {
-                            if open_browser_extensions_setup(browser, ext_dir.as_deref()) {
-                                *copied_flash = Some(Instant::now());
-                            }
-                        } else if copy_extension_path(ext_dir.as_deref()) {
-                            *copied_flash = Some(Instant::now());
-                        }
-                        *show_wizard = true;
-                    }
-                });
-            });
-        });
-}
-
 pub(super) fn render_extension_wizard(
     ctx: &egui::Context,
     p: Palette,
