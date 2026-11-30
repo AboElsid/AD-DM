@@ -47,6 +47,18 @@
       margin-bottom: 0;
     }
     button.secondary:hover { background: rgba(255,255,255,0.12); }
+    #detected { margin-block: 14px; border-top: 1px solid #303745; padding-block-start: 12px; }
+    #detected h2 { font-size: 13px; margin-block-end: 7px; }
+    #detected p { color: #aeb7c7; font-size: 12px; line-height: 1.4; }
+    #streams { max-height: 240px; overflow-y: auto; }
+    #streams button {
+      justify-content: space-between; text-align: start; padding: 8px;
+      margin: 0 0 5px; border: 1px solid #303745; border-radius: 7px;
+      background: #171c26; transform: none; color: #f1f3f7;
+    }
+    #streams button:hover { border-color: #3b82f6; }
+    #streams button:disabled { cursor: wait; opacity: 0.6; }
+    #streams small { font-size: 11px; font-weight: 400; color: #aeb7c7; }
   </style>
 </head>
 <body>
@@ -68,6 +80,11 @@
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
     Download Audio Only (MP3)
   </button>
+  <section id="detected" aria-labelledby="detected-title" hidden>
+    <h2 id="detected-title"></h2>
+    <p id="streams-empty" hidden></p>
+    <div id="streams"></div>
+  </section>
   <script src="popup.js"></script>
 </body>
 </html>

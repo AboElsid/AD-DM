@@ -27,6 +27,14 @@ function sendHello(force = false) {
 sendHello(true);
 
 const tabStreams = new Map();
+const streamStoragePrefix = "streams:";
+const streamsReady = chrome.storage.session.get(null).then((saved) => {
+  for (const [key, state] of Object.entries(saved)) {
+    if (key.startsWith(streamStoragePrefix) && state?.streams) {
+      tabStreams.set(Number(key.slice(streamStoragePrefix.length)), state.streams);
+    }
+  }
+}).catch(() => {});
 const refreshAlarm = "addm-expired-links";
 let refreshJobs = [];
 let refreshing = false;
@@ -116,7 +124,6 @@ chrome.alarms.get(refreshAlarm, (alarm) => {
   if (!alarm) chrome.alarms.create(refreshAlarm, { periodInMinutes: 1 });
 });
 
-const MEDIA_EXT_RE = /\.(m3u8|mpd|mp4|mkv|webm|mp3|m4a|aac|flac|ogg)(\?|#|$)/i;
 const IGNORE_RE = /(doubleclick|googlesyndication|google-analytics|analytics|pixel|beacon|telemetry|adservice|pagead|favicon|thumb|sprite|preview\.mp4|\.ts(\?|$)|\.m4s(\?|$)|googlevideo\.com\/videoplayback)/i;
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -156,7 +163,7 @@ chrome.tabs.onActivated.addListener(() => {
 
 function classifyStream(url, contentType = "") {
   const ct = (contentType || "").toLowerCase();
-  const low = url.toLowerCase();
+  const low = url.pathname.toLowerCase();
   if (low.includes(".m3u8") || ct.includes("mpegurl")) return { kind: "HLS", label: "HLS Stream (.m3u8)" };
   if (low.includes(".mpd") || ct.includes("dash+xml")) return { kind: "DASH", label: "DASH Stream (.mpd)" };
   if (low.includes(".mp3") || ct.includes("audio/mpeg")) return { kind: "AUDIO", label: "Audio (.mp3)" };
@@ -169,52 +176,60 @@ function classifyStream(url, contentType = "") {
   return null;
 }
 
-function streamDedupeKey(url) {
-  try {
-    const u = new URL(url);
-    return u.origin + u.pathname.replace(/\/[^/]*\.(m3u8|mpd)$/i, "");
-  } catch {
-    return url;
-  }
+function streamHeight(url) {
+  const explicit = ["height", "resolution", "quality"]
+    .map((name) => url.searchParams.get(name))
+    .find((value) => /^\d{3,4}p?$/i.test(value || ""));
+  const height = parseInt(explicit || url.pathname.match(/(?:^|[^\d])(\d{3,4})p(?:[^\w]|$)/i)?.[1], 10);
+  return height >= 144 && height <= 4320 ? height : null;
 }
 
-function recordStream(tabId, url, contentType, initiator) {
-  if (tabId < 0 || !url || !url.startsWith("http") || IGNORE_RE.test(url)) return;
-  const info = classifyStream(url, contentType);
+function streamSize(details, headers) {
+  const range = /\/([0-9]+)$/.exec(headers.get("content-range") || "");
+  const size = Number(range?.[1] ?? (details.statusCode === 200 ? headers.get("content-length") : null));
+  return Number.isSafeInteger(size) && size > 0 ? size : null;
+}
+
+async function recordStream(details) {
+  const { tabId } = details;
+  const address = pageKey(details.url);
+  if (tabId < 0 || details.type === "main_frame" || details.method !== "GET" || !address
+      || address.length > 4096 || IGNORE_RE.test(address)) return;
+  const url = new URL(address);
+  if (url.searchParams.has("bytestart") || url.searchParams.has("byteend")
+      || /^\d+-\d+$/.test(url.searchParams.get("range") || "")) return;
+  const headers = new Map((details.responseHeaders || []).map(({ name, value }) => [name.toLowerCase(), value]));
+  const info = classifyStream(url, headers.get("content-type"));
   if (!info) return;
 
-  if (!tabStreams.has(tabId)) tabStreams.set(tabId, new Map());
-  const map = tabStreams.get(tabId);
-  const key = streamDedupeKey(url);
-  if (map.has(key)) return;
-
-  if (map.size >= 3) {
-    const oldestKey = map.keys().next().value;
-    map.delete(oldestKey);
+  await streamsReady;
+  const key = address;
+  const previous = tabStreams.get(tabId) || [];
+  const known = previous.find((stream) => stream.key === key);
+  const stream = {
+    key,
+    url: address,
+    ...info,
+    height: streamHeight(url),
+    size: ["HLS", "DASH"].includes(info.kind) ? null : (streamSize(details, headers) ?? known?.size ?? null),
+    referer: pageKey(details.documentUrl || details.initiator),
+    detectedAt: Date.now()
+  };
+  const streams = [stream, ...previous.filter((item) => item.key !== key)].slice(0, 20);
+  tabStreams.set(tabId, streams);
+  if (tabStreams.size > 48) {
+    const other = [...tabStreams].filter(([id]) => id !== tabId)
+      .reduce((oldest, item) => item[1][0].detectedAt < oldest[1][0].detectedAt ? item : oldest);
+    tabStreams.delete(other[0]);
+    void chrome.storage.session.remove(streamStoragePrefix + other[0]).catch(() => {});
   }
-
-  map.set(key, {
-    url,
-    kind: info.kind,
-    label: info.label,
-    referer: initiator || ""
-  });
+  void chrome.storage.session.set({ [streamStoragePrefix + tabId]: { streams } }).catch(() => {});
 
   chrome.tabs.sendMessage(tabId, {
     type: "FASTDM_STREAMS_UPDATED",
-    streams: Array.from(map.values()).reverse()
+    streams: streams.slice(0, 3)
   }).catch(() => {});
 }
-
-chrome.webRequest.onBeforeRequest.addListener(
-  (details) => {
-    if (details.tabId < 0) return;
-    if (MEDIA_EXT_RE.test(details.url)) {
-      recordStream(details.tabId, details.url, "", details.initiator || details.documentUrl || "");
-    }
-  },
-  { urls: ["<all_urls>"] }
-);
 
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
@@ -233,32 +248,24 @@ chrome.webRequest.onHeadersReceived.addListener(
         }).catch(() => {});
       }
     }
-    if (details.tabId < 0 || !details.responseHeaders) return;
-    const ctHeader = details.responseHeaders.find((h) => h.name.toLowerCase() === "content-type");
-    if (!ctHeader || !ctHeader.value) return;
-    const ct = ctHeader.value.toLowerCase();
-    if (
-      ct.startsWith("video/") ||
-      ct.startsWith("audio/") ||
-      ct.includes("mpegurl") ||
-      ct.includes("dash+xml")
-    ) {
-      recordStream(details.tabId, details.url, ct, details.initiator || details.documentUrl || "");
+    if (details.statusCode >= 200 && details.statusCode < 300) {
+      void recordStream(details);
     }
   },
   { urls: ["<all_urls>"] },
   ["responseHeaders"]
 );
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.url) {
-    tabStreams.delete(tabId);
-  }
-});
-
-chrome.tabs.onRemoved.addListener((tabId) => {
+async function clearStreams(tabId) {
+  await streamsReady;
   tabStreams.delete(tabId);
+  void chrome.storage.session.remove(streamStoragePrefix + tabId).catch(() => {});
+}
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.url || changeInfo.status === "loading") void clearStreams(tabId);
 });
+chrome.tabs.onRemoved.addListener(clearStreams);
 
 async function sendToAdDm(payload) {
   try {
@@ -391,9 +398,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === "FASTDM_GET_STREAMS") {
-    const tabId = sender.tab?.id;
-    const list = tabId && tabStreams.has(tabId) ? Array.from(tabStreams.get(tabId).values()) : [];
-    sendResponse({ streams: list });
+    const popup = sender.url === chrome.runtime.getURL("popup.html");
+    const tabId = popup ? msg.tabId : sender.tab?.id;
+    streamsReady.then(() => {
+      const streams = (tabStreams.get(tabId) || [])
+        .filter((stream) => Date.now() - stream.detectedAt < 2 * 60 * 60_000);
+      sendResponse({ streams: popup ? streams : streams.slice(0, 3) });
+    });
     return true;
   }
   if (msg.type === "FASTDM_PING") {

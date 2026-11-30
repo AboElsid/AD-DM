@@ -3,5 +3,13 @@
   "sessionQueued": { "message": "Authenticated download queued in AD-DM" },
   "sessionOriginRequired": { "message": "Use a download link from the same secure website as this page." },
   "sessionPermissionDenied": { "message": "Cookie access was declined." },
-  "sessionFailed": { "message": "Could not send the browser session to AD-DM." }
+  "sessionFailed": { "message": "Could not send the browser session to AD-DM." },
+  "streamHeading": { "message": "Detected streams" },
+  "streamsEmpty": { "message": "Play media on this page to detect its streams." },
+  "streamVideo": { "message": "Video" },
+  "streamAudio": { "message": "Audio" },
+  "streamUnknownQuality": { "message": "Quality unknown" },
+  "streamUnknownSize": { "message": "Size unknown" },
+  "streamQueued": { "message": "Stream added to the AD-DM queue." },
+  "streamQueueError": { "message": "Could not queue the stream. Check that AD-DM is running." }
 }

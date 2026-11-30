@@ -3,5 +3,13 @@
   "sessionQueued": { "message": "تمت إضافة التحميل باستخدام جلسة المتصفح إلى AD-DM" },
   "sessionOriginRequired": { "message": "استخدم رابط تحميل من الموقع الآمن نفسه الذي فُتحت فيه هذه الصفحة." },
   "sessionPermissionDenied": { "message": "تم رفض الوصول إلى ملفات تعريف الارتباط." },
-  "sessionFailed": { "message": "تعذّر إرسال جلسة المتصفح إلى AD-DM." }
+  "sessionFailed": { "message": "تعذّر إرسال جلسة المتصفح إلى AD-DM." },
+  "streamHeading": { "message": "التدفقات المكتشفة" },
+  "streamsEmpty": { "message": "شغّل الوسائط في هذه الصفحة لاكتشاف تدفقاتها." },
+  "streamVideo": { "message": "فيديو" },
+  "streamAudio": { "message": "صوت" },
+  "streamUnknownQuality": { "message": "الجودة غير معروفة" },
+  "streamUnknownSize": { "message": "الحجم غير معروف" },
+  "streamQueued": { "message": "أُضيف التدفق إلى قائمة التحميل في AD-DM." },
+  "streamQueueError": { "message": "تعذّرت إضافة التدفق. تأكد من تشغيل AD-DM." }
 }
