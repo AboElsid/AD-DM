@@ -18,7 +18,7 @@ pub struct Palette {
     pub text: Color32,
     pub muted: Color32,
     pub accent: Color32,
-    /// second stop of the signature gradient
+    /// Secondary accent retained for existing surfaces.
     pub accent2: Color32,
     pub accent_btn: Color32,
     pub success: Color32,
@@ -94,10 +94,10 @@ pub fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
     visuals.window_rounding = Rounding::same(10.0);
     visuals.window_stroke = Stroke::new(1.0_f32, p.card_border);
     visuals.window_shadow = egui::epaint::Shadow {
-        offset: egui::vec2(0.0, 12.0),
-        blur: 40.0,
+        offset: egui::vec2(0.0, 5.0),
+        blur: 16.0,
         spread: 0.0,
-        color: Color32::from_black_alpha(if light { 40 } else { 140 }),
+        color: Color32::from_black_alpha(if light { 22 } else { 65 }),
     };
     visuals.popup_shadow = visuals.window_shadow;
     visuals.hyperlink_color = p.accent;
@@ -210,35 +210,28 @@ pub fn gradient_shape(rect: Rect, radius: f32, left: Color32, right: Color32) ->
     Shape::mesh(mesh)
 }
 
-pub fn gradient_rect(painter: &egui::Painter, rect: Rect, radius: f32, left: Color32, right: Color32) {
-    painter.add(gradient_shape(rect, radius, left, right));
-}
-
-/// Pill button with the signature gradient.
+/// Primary action with a solid accent fill.
 pub fn gradient_button(ui: &mut egui::Ui, p: Palette, text: &str, size: Vec2) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let hovered = resp.hovered();
-    let r = 6.0;
-    let (a, b) = if hovered {
-        (mix(p.accent, Color32::WHITE, 0.14), mix(p.accent2, Color32::WHITE, 0.14))
-    } else {
-        (p.accent, p.accent2)
-    };
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, 6.0, mix(p.accent_btn, Color32::BLACK, 0.14 * hover));
+    if response.has_focus() {
+        painter.rect_stroke(rect.shrink(2.0), 5.0, Stroke::new(1.0_f32, Color32::WHITE));
     }
-    gradient_rect(ui.painter(), rect, r, a, b);
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, FontId::proportional(13.5), Color32::WHITE);
-    resp
+    painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, FontId::proportional(13.5), Color32::WHITE);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Quiet outlined pill used for secondary actions.
 pub fn ghost_button(ui: &mut egui::Ui, p: Palette, text: &str, size: Vec2, enabled: bool) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
     let hovered = resp.hovered() && enabled;
     let fill = if hovered { mix(p.card_hover, p.accent, 0.10) } else { p.card };
-    let stroke = if hovered { with_alpha(p.accent, 160) } else { p.card_border };
+    let stroke = if hovered || resp.has_focus() { with_alpha(p.accent, 200) } else { p.card_border };
     ui.painter().rect_filled(rect, 6.0, fill);
     ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.0_f32, stroke));
     let col = if !enabled { with_alpha(p.muted, 120) } else if hovered { p.text } else { p.muted };
@@ -253,7 +246,6 @@ pub fn ghost_button(ui: &mut egui::Ui, p: Palette, text: &str, size: Vec2, enabl
 
 pub fn status_dot(ui: &mut egui::Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
-    ui.painter().circle_filled(rect.center(), 6.5, with_alpha(color, 48));
     ui.painter().circle_filled(rect.center(), 3.5, color);
 }
 
@@ -261,7 +253,7 @@ pub fn paint_logo(ui: &mut egui::Ui, fill: Color32, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
     let painter = ui.painter();
     let r = size * 0.22;
-    gradient_rect(painter, rect, r, mix(fill, Color32::WHITE, 0.18), mix(fill, Color32::BLACK, 0.22));
+    painter.rect_filled(rect, r, fill);
 
     let c = rect.center();
     let s = size / 32.0;
@@ -474,7 +466,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, p: Palette, value: &mut
                     let selected = *value == *v;
                     let hovered = resp.hovered();
                     if selected {
-                        gradient_rect(ui.painter(), rect, 6.0, p.accent, p.accent2);
+                        ui.painter().rect_filled(rect, 6.0, p.accent_btn);
                     } else if hovered {
                         ui.painter().rect_filled(rect, 6.0, with_alpha(p.muted, 26));
                     }

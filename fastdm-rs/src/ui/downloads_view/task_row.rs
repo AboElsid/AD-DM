@@ -7,16 +7,16 @@ use crate::file_integrity::{HashMatch, HashStatus};
 use crate::manager::DownloadManager;
 use crate::models::{AppLanguage, DownloadPriority, DownloadTask};
 use crate::ui::arabic::{localize_status, shape_arabic, tr};
-use crate::ui::theme::{gradient_rect, ghost_button, paint_icon, with_alpha, Icon, Palette};
+use crate::ui::theme::{ghost_button, paint_icon, with_alpha, Icon, Palette};
 
-use super::{Filter, QueueView};
+use super::QueueView;
 
-const ROW_HEIGHT: f32 = 48.0;
-const PICK: f32 = 30.0;
-const ICON: f32 = 40.0;
+const ROW_HEIGHT: f32 = 46.0;
+const PICK: f32 = 26.0;
+const ICON: f32 = 32.0;
 const STATUS: f32 = 118.0;
-const PROGRESS: f32 = 170.0;
-const SPEED: f32 = 100.0;
+const PROGRESS: f32 = 126.0;
+const SPEED: f32 = 79.0;
 const ETA: f32 = 70.0;
 
 pub(super) fn render_table(
@@ -34,10 +34,11 @@ pub(super) fn render_table(
         .inner_margin(egui::Margin::same(10.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let gaps = ui.spacing().item_spacing.x * 6.0;
-            let name_width =
-                (ui.available_width() - PICK - ICON - STATUS - PROGRESS - SPEED - ETA - gaps - 18.0)
-                    .max(148.0);
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 3.0);
+            let show_metrics = ui.available_width() >= 730.0;
+            let optional = if show_metrics { SPEED + ETA + 16.0 } else { 0.0 };
+            let name_width = (ui.available_width() - PICK - ICON - STATUS - PROGRESS
+                - optional - 32.0 - 16.0).max(100.0);
             ui.horizontal(|ui| {
                 let mut checked =
                     !tasks.is_empty() && tasks.iter().all(|task| view.selected.contains(&task.id));
@@ -67,8 +68,10 @@ pub(super) fn render_table(
                 );
                 heading(ui, p, STATUS, tr(lang, "Status", "الحالة"));
                 heading(ui, p, PROGRESS, tr(lang, "Progress", "التقدّم"));
-                heading(ui, p, SPEED, tr(lang, "Speed", "السرعة"));
-                heading(ui, p, ETA, tr(lang, "Remaining", "المتبقي"));
+                if show_metrics {
+                    heading(ui, p, SPEED, tr(lang, "Speed", "السرعة"));
+                    heading(ui, p, ETA, tr(lang, "Remaining", "المتبقي"));
+                }
             });
             ui.add_space(2.0);
             let y = ui.cursor().top();
@@ -79,26 +82,12 @@ pub(super) fn render_table(
             );
             ui.add_space(6.0);
 
-            if tasks.is_empty() {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(46.0);
-                    let message = if view.filter == Filter::All && view.query.is_empty() {
-                        tr(lang, "Your download queue is empty.", "طابور التحميل فاضي.")
-                    } else {
-                        tr(lang, "No downloads match this view.", "مفيش تحميلات مطابقة.")
-                    };
-                    ui.label(RichText::new(message).color(p.muted));
-                    ui.add_space(46.0);
-                });
-                return;
-            }
-
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show_rows(ui, ROW_HEIGHT, tasks.len(), |ui, rows| {
                     for index in rows {
                         ui.push_id(&tasks[index].id, |ui| {
-                            let row = task_row(ui, p, lang, tasks[index], view, name_width);
+                            let row = task_row(ui, p, lang, tasks[index], view, name_width, show_metrics);
                             if tasks[index].state == "queued" {
                                 queue_drop(ui, p, &row, tasks[index], manager);
                             }
@@ -109,10 +98,7 @@ pub(super) fn render_table(
 }
 
 fn heading(ui: &mut egui::Ui, p: Palette, width: f32, text: String) {
-    ui.add_sized(
-        [width, 24.0],
-        egui::Label::new(RichText::new(text).small().strong().color(p.muted)).truncate(),
-    );
+    name_cell(ui, width, 24.0, RichText::new(text).small().strong().color(p.muted), false);
 }
 
 fn kind_icon(title: &str) -> Icon {
@@ -131,6 +117,7 @@ fn task_row(
     task: &DownloadTask,
     view: &mut QueueView,
     name_width: f32,
+    show_metrics: bool,
 ) -> egui::Response {
     let mut checked = view.selected.contains(&task.id);
     let focused = view.detail.as_ref() == Some(&task.id);
@@ -151,7 +138,7 @@ fn task_row(
             let waiting = task.state == "queued";
             let sense = if waiting { egui::Sense::drag() } else { egui::Sense::hover() };
             let (tile, grip) = ui.allocate_exact_size(Vec2::new(ICON, ROW_HEIGHT), sense);
-            let box_rect = egui::Rect::from_center_size(tile.center(), Vec2::splat(32.0));
+            let box_rect = egui::Rect::from_center_size(tile.center(), Vec2::splat(28.0));
             ui.painter().rect_filled(box_rect, 8.0, with_alpha(p.accent, 28));
             if waiting {
                 grip.dnd_set_drag_payload(QueueDrag { id: task.id.clone(), priority: task.priority });
@@ -192,20 +179,17 @@ fn task_row(
             status_pill(ui, state, color);
 
             let progress = if task.state == "done" { 1.0 } else { task.progress as f32 };
-            progress_bar(ui, p, progress.clamp(0.0, 1.0), task.state == "done");
-
+            let progress = progress_bar(ui, p, progress.clamp(0.0, 1.0), task.state == "done");
             let speed = task.speed_bytes_per_sec.map(|speed| format!("{}/s", format_bytes(speed)));
             let eta = task.eta_seconds.map(format_eta);
-            cell(
-                ui,
-                SPEED,
-                RichText::new(speed.as_deref().unwrap_or("—")).monospace().size(12.5).color(p.muted),
-            );
-            cell(
-                ui,
-                ETA,
-                RichText::new(eta.as_deref().unwrap_or("—")).monospace().size(12.5).color(p.muted),
-            );
+            if show_metrics {
+                cell(ui, SPEED, RichText::new(speed.as_deref().unwrap_or("—")).monospace().size(11.5).color(p.muted));
+                cell(ui, ETA, RichText::new(eta.as_deref().unwrap_or("—")).monospace().size(11.5).color(p.muted));
+            } else if speed.is_some() || eta.is_some() {
+                let speed = speed.as_deref().unwrap_or("—");
+                let eta = eta.as_deref().unwrap_or("—");
+                progress.on_hover_text(tr(lang, &format!("{speed} · {eta} remaining"), &format!("{speed} · المتبقي {eta}")));
+            }
         });
     }).response
 }
@@ -243,21 +227,16 @@ fn priority_label(lang: AppLanguage, priority: DownloadPriority) -> String {
 }
 
 fn status_pill(ui: &mut egui::Ui, text: String, color: egui::Color32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(STATUS, ROW_HEIGHT), egui::Sense::hover());
-    let g = ui.painter().layout_no_wrap(text, FontId::proportional(12.0), color);
-    let w = (g.size().x + 22.0).min(STATUS - 4.0);
-    let pill = egui::Rect::from_min_size(
-        egui::pos2(rect.left(), rect.center().y - 12.0),
-        Vec2::new(w, 24.0),
-    );
-    ui.painter().rect_filled(pill, 6.0, with_alpha(color, 28));
-    ui.painter().circle_filled(egui::pos2(pill.left() + 10.0, pill.center().y), 3.0, color);
-    let pos = egui::pos2(pill.left() + 19.0, pill.center().y - g.size().y / 2.0);
-    ui.painter().galley(pos, g, color);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(STATUS, ROW_HEIGHT), egui::Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.circle_filled(egui::pos2(rect.left() + 5.0, rect.center().y), 3.0, color);
+    painter.text(egui::pos2(rect.left() + 15.0, rect.center().y),
+        egui::Align2::LEFT_CENTER, &text, FontId::proportional(12.0), color);
+    response.on_hover_text(text);
 }
 
-fn progress_bar(ui: &mut egui::Ui, p: Palette, progress: f32, done: bool) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(PROGRESS, ROW_HEIGHT), egui::Sense::hover());
+fn progress_bar(ui: &mut egui::Ui, p: Palette, progress: f32, done: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(PROGRESS, ROW_HEIGHT), egui::Sense::hover());
     let bar = egui::Rect::from_min_size(
         egui::pos2(rect.left(), rect.center().y - 3.0),
         Vec2::new(PROGRESS - 48.0, 6.0),
@@ -265,11 +244,7 @@ fn progress_bar(ui: &mut egui::Ui, p: Palette, progress: f32, done: bool) {
     ui.painter().rect_filled(bar, 3.0, with_alpha(p.muted, 40));
     if progress > 0.0 {
         let fill = egui::Rect::from_min_size(bar.min, Vec2::new((bar.width() * progress).max(6.0), 6.0));
-        if done {
-            ui.painter().rect_filled(fill, 3.0, p.success);
-        } else {
-            gradient_rect(ui.painter(), fill, 3.0, p.accent, p.accent2);
-        }
+        ui.painter().rect_filled(fill, 3.0, if done { p.success } else { p.accent });
     }
     ui.painter().text(
         egui::pos2(rect.right() - 2.0, rect.center().y),
@@ -278,6 +253,7 @@ fn progress_bar(ui: &mut egui::Ui, p: Palette, progress: f32, done: bool) {
         FontId::monospace(12.0),
         p.muted,
     );
+    response
 }
 
 fn name_cell(
@@ -303,7 +279,7 @@ fn name_cell(
     }
 }
 
-fn display_title(title: &str) -> String {
+pub(crate) fn display_title(title: &str) -> String {
     match title.rsplit_once('.') {
         Some((stem, ext))
             if !stem.is_empty()
@@ -318,7 +294,7 @@ fn display_title(title: &str) -> String {
 }
 
 fn cell(ui: &mut egui::Ui, width: f32, text: RichText) {
-    ui.add_sized([width, ROW_HEIGHT], egui::Label::new(text).truncate());
+    name_cell(ui, width, ROW_HEIGHT, text, false);
 }
 
 fn format_eta(seconds: u64) -> String {
@@ -355,6 +331,8 @@ pub(super) fn render_details(
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
+        .vscroll(true)
+        .max_height((ctx.screen_rect().height() - 100.0).max(220.0))
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
         .frame(
             egui::Frame::window(&ctx.style())

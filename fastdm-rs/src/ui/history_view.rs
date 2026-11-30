@@ -78,16 +78,25 @@ impl HistoryView {
         }
         ui.label(
             RichText::new(tr(lang, "Download history", "سجل التحميلات"))
-                .size(20.0)
+                .size(25.0)
                 .strong()
                 .color(p.text),
         );
         ui.add_space(10.0);
-        ui.add(
-            egui::TextEdit::singleline(&mut self.query)
-                .desired_width(280.0)
-                .hint_text(tr(lang, "Search history", "البحث في السجل")),
-        );
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .desired_width(260.0)
+                    .hint_text(tr(lang, "Search history", "البحث في السجل")),
+            );
+            if !self.query.is_empty()
+                && ui
+                    .small_button(tr(lang, "Clear search", "مسح البحث"))
+                    .clicked()
+            {
+                self.query.clear();
+            }
+        });
         self.confirm_delete(ui.ctx(), p, lang);
         if let Some(notice) = self.notice {
             ui.horizontal_wrapped(|ui| {
@@ -269,7 +278,7 @@ fn history_row(
         .inner_margin(egui::Margin::symmetric(11.0, 7.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let title = tr(lang, &task.title, &task.title);
+            let title = super::downloads_view::display_title(&task.title);
             ui.add(egui::Label::new(RichText::new(title).strong().color(p.text)).truncate())
                 .on_hover_text(&task.file_path);
             let date = entry
@@ -284,34 +293,53 @@ fn history_row(
             ui.label(RichText::new(date).small().color(p.muted));
             ui.horizontal_wrapped(|ui| {
                 let has_file = !task.file_path.is_empty();
-                for (action, label, enabled) in [
-                    (
-                        HistoryAction::OpenFile,
-                        tr(lang, "Open file", "فتح الملف"),
-                        has_file,
-                    ),
-                    (
-                        HistoryAction::OpenFolder,
-                        tr(lang, "Open folder", "فتح المجلد"),
-                        has_file || !task.save_dir.is_empty(),
-                    ),
-                    (
-                        HistoryAction::Redownload,
-                        tr(lang, "Re-download", "إعادة التحميل"),
-                        true,
-                    ),
-                    (
-                        HistoryAction::Delete,
-                        tr(lang, "Delete from disk", "الحذف من القرص"),
-                        has_file,
-                    ),
-                ] {
-                    if ghost_button(ui, p, &label, Vec2::new(116.0, 26.0), enabled).clicked()
-                        && enabled
-                    {
-                        selected = Some(action);
-                    }
+                if ghost_button(
+                    ui,
+                    p,
+                    &tr(lang, "Open file", "فتح الملف"),
+                    Vec2::new(100.0, 26.0),
+                    has_file,
+                )
+                .clicked()
+                {
+                    selected = Some(HistoryAction::OpenFile);
                 }
+                if ghost_button(
+                    ui,
+                    p,
+                    &tr(lang, "Re-download", "إعادة التحميل"),
+                    Vec2::new(108.0, 26.0),
+                    true,
+                )
+                .clicked()
+                {
+                    selected = Some(HistoryAction::Redownload);
+                }
+                ui.menu_button(tr(lang, "More", "المزيد"), |ui| {
+                    if ui
+                        .add_enabled(
+                            has_file || !task.save_dir.is_empty(),
+                            egui::Button::new(tr(lang, "Open folder", "فتح المجلد")),
+                        )
+                        .clicked()
+                    {
+                        selected = Some(HistoryAction::OpenFolder);
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(
+                            has_file,
+                            egui::Button::new(
+                                RichText::new(tr(lang, "Delete from disk", "الحذف من القرص"))
+                                    .color(p.danger),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        selected = Some(HistoryAction::Delete);
+                        ui.close_menu();
+                    }
+                });
             });
         });
     selected

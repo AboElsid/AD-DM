@@ -2,10 +2,9 @@ use eframe::egui::{self, FontId, Margin, Stroke, Vec2};
 
 use crate::models::AppLanguage;
 use crate::ui::arabic::tr;
-use crate::ui::theme::{paint_icon, with_alpha, Icon, Palette};
+use crate::ui::theme::{mix, paint_icon, Icon, Palette};
 use crate::ui::NavTab;
 
-/// Narrow icon rail: big targets, tiny labels, one glowing selection.
 pub fn render_rail(
     ctx: &egui::Context,
     p: Palette,
@@ -14,75 +13,131 @@ pub fn render_rail(
     active_cnt: usize,
     on_open_dir: &mut bool,
 ) {
-    egui::SidePanel::left("addm_rail")
+    let expanded = ctx.available_rect().width() >= 950.0;
+    let width = if expanded { 172.0 } else { 72.0 };
+    let rtl = lang == AppLanguage::Arabic;
+    let panel = if rtl {
+        egui::SidePanel::right("addm_rail")
+    } else {
+        egui::SidePanel::left("addm_rail")
+    };
+    panel
         .resizable(false)
-        .exact_width(84.0)
+        .exact_width(width)
         .frame(
             egui::Frame::none()
                 .fill(p.sidebar)
-                .inner_margin(Margin::symmetric(10.0, 16.0))
+                .inner_margin(Margin::symmetric(8.0, 14.0))
                 .stroke(Stroke::new(1.0_f32, p.card_border)),
         )
         .show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                let dl = tr(lang, "Downloads", "التحميلات");
-                if rail_item(ui, p, Icon::Grid, &dl, Some(active_cnt), *active_tab == NavTab::All) {
-                    *active_tab = NavTab::All;
+            ui.spacing_mut().item_spacing.y = 5.0;
+            for (tab, icon, en, ar) in [
+                (NavTab::All, Icon::Grid, "Downloads", "التحميلات"),
+                (NavTab::History, Icon::Clock, "History", "السجل"),
+                (NavTab::Settings, Icon::Sliders, "Settings", "الإعدادات"),
+                (NavTab::About, Icon::Info, "About", "عن البرنامج"),
+            ] {
+                let mut label = tr(lang, en, ar);
+                if tab == NavTab::All && active_cnt > 0 {
+                    label = format!("{label}  {active_cnt}");
                 }
-                let history = tr(lang, "History", "السجل");
-                if rail_item(ui, p, Icon::Clock, &history, None, *active_tab == NavTab::History) {
-                    *active_tab = NavTab::History;
+                if rail_item(ui, p, icon, &label, *active_tab == tab, expanded, rtl) {
+                    *active_tab = tab;
                 }
-                let st = tr(lang, "Settings", "الإعدادات");
-                if rail_item(ui, p, Icon::Sliders, &st, None, *active_tab == NavTab::Settings) {
-                    *active_tab = NavTab::Settings;
-                }
-                let ab = tr(lang, "About", "عن البرنامج");
-                if rail_item(ui, p, Icon::Info, &ab, None, *active_tab == NavTab::About) {
-                    *active_tab = NavTab::About;
-                }
-            });
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                let fl = tr(lang, "Folder", "المجلد");
-                if rail_item(ui, p, Icon::Folder, &fl, None, false) {
-                    *on_open_dir = true;
-                }
+            }
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                *on_open_dir = rail_item(
+                    ui,
+                    p,
+                    Icon::Folder,
+                    &tr(lang, "Open folder", "فتح المجلد"),
+                    false,
+                    expanded,
+                    rtl,
+                );
             });
         });
 }
 
-fn rail_item(ui: &mut egui::Ui, p: Palette, icon: Icon, label: &str, badge: Option<usize>, selected: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(64.0, 60.0), egui::Sense::click());
-    let hovered = resp.hovered();
-    let painter = ui.painter();
-
-    if selected {
-        painter.rect_filled(rect, 8.0, p.nav_active);
-        let bar = egui::Rect::from_min_size(egui::pos2(rect.left() - 6.0, rect.center().y - 11.0), Vec2::new(3.0, 22.0));
-        painter.rect_filled(bar, 2.0, p.accent);
-    } else if hovered {
-        painter.rect_filled(rect, 8.0, with_alpha(p.muted, 24));
-    }
-
-    let col = if selected { p.text } else if hovered { p.text } else { p.muted };
-    paint_icon(painter, icon, egui::pos2(rect.center().x, rect.top() + 22.0), 9.5, col);
-    painter.text(
-        egui::pos2(rect.center().x, rect.bottom() - 12.0),
-        egui::Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(10.5),
-        col,
+fn rail_item(
+    ui: &mut egui::Ui,
+    p: Palette,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+    expanded: bool,
+    rtl: bool,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), if expanded { 40.0 } else { 53.0 }),
+        egui::Sense::click(),
     );
-
-    if let Some(n) = badge.filter(|n| *n > 0) {
-        let c = egui::pos2(rect.right() - 11.0, rect.top() + 11.0);
-        painter.circle_filled(c, 9.0, p.accent_btn);
-        painter.text(c, egui::Align2::CENTER_CENTER, n.to_string(), FontId::proportional(10.0), egui::Color32::WHITE);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(response.id, response.hovered(), 0.12);
+    let painter = ui.painter().with_clip_rect(rect);
+    let background = if selected {
+        p.nav_active
+    } else {
+        mix(p.sidebar, p.card_hover, hover)
+    };
+    painter.rect_filled(rect, 7.0, background);
+    if selected {
+        let x = if rtl {
+            rect.right() - 2.0
+        } else {
+            rect.left() + 2.0
+        };
+        painter.rect_filled(
+            egui::Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::new(3.0, 19.0)),
+            1.5,
+            p.accent,
+        );
     }
-
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    if response.has_focus() {
+        painter.rect_stroke(rect.shrink(1.0), 6.0, Stroke::new(1.0_f32, p.accent));
     }
-    resp.clicked()
+    let (icon_at, label_at, align) = if !expanded {
+        (
+            egui::pos2(rect.center().x, rect.top() + 17.0),
+            egui::pos2(rect.center().x, rect.bottom() - 12.0),
+            egui::Align2::CENTER_CENTER,
+        )
+    } else if rtl {
+        (
+            egui::pos2(rect.right() - 19.0, rect.center().y),
+            egui::pos2(rect.right() - 37.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+        )
+    } else {
+        (
+            egui::pos2(rect.left() + 19.0, rect.center().y),
+            egui::pos2(rect.left() + 37.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+        )
+    };
+    paint_icon(
+        &painter,
+        icon,
+        icon_at,
+        8.0,
+        if selected { p.accent } else { p.muted },
+    );
+    painter.text(
+        label_at,
+        align,
+        label,
+        FontId::proportional(if expanded { 13.0 } else { 10.0 }),
+        if response.hovered() || selected {
+            p.text
+        } else {
+            p.muted
+        },
+    );
+    response
+        .on_hover_text(label)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }

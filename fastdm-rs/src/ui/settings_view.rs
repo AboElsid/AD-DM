@@ -14,6 +14,15 @@ use crate::ui::theme::{
     apply_theme, ghost_button, mix, paint_icon, palette, segmented, status_dot, with_alpha, Icon, Palette,
 };
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SettingsSection {
+    #[default]
+    General,
+    Downloads,
+    Queue,
+    Connections,
+}
+
 pub fn render_settings_view(
     ctx: &egui::Context,
     ui: &mut egui::Ui,
@@ -32,7 +41,7 @@ pub fn render_settings_view(
     let saved_id = egui::Id::new("settings_saved_at");
     let now = ui.input(|i| i.time);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(tr(lang, "Settings", "الإعدادات")).size(20.0).strong().color(p.text));
+        ui.label(RichText::new(tr(lang, "Settings", "الإعدادات")).size(25.0).strong().color(p.text));
         let saved_at: Option<f64> = ui.data(|d| d.get_temp(saved_id));
         if let Some(at) = saved_at {
             let age = (now - at) as f32;
@@ -52,407 +61,434 @@ pub fn render_settings_view(
     });
     ui.add_space(14.0);
 
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    let section_id = egui::Id::new("settings_section");
+    let mut section = ui.data(|data| data.get_temp(section_id).unwrap_or_default());
+    ui.horizontal_wrapped(|ui| {
+        for (tab, en, ar) in [
+            (SettingsSection::General, "General", "عام"),
+            (SettingsSection::Downloads, "Downloads", "التحميلات"),
+            (SettingsSection::Queue, "Queue and history", "الطابور والسجل"),
+            (SettingsSection::Connections, "Connections", "الاتصالات"),
+        ] {
+            let selected = section == tab;
+            let label = RichText::new(tr(lang, en, ar)).color(if selected { p.text } else { p.muted });
+            if ui.selectable_label(selected, label).clicked() {
+                section = tab;
+            }
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(section_id, section));
+    ui.add_space(10.0);
+
+    egui::ScrollArea::vertical().id_salt(("settings_scroll", section as u8))
+        .auto_shrink([false, false]).show(ui, |ui| {
         ui.set_max_width(760.0);
 
-        // ───────────── Appearance ─────────────
-        group(ui, p, Icon::Grid, &tr(lang, "Appearance", "المظهر"), |ui| {
-            row(ui, p, &tr(lang, "Language", "اللغة"), "", false, |ui| {
-                ui.allocate_ui(Vec2::new(220.0, 36.0), |ui| {
-                    let mut value = settings.language;
-                    segmented(
-                        ui,
-                        p,
-                        &mut value,
-                        &[
-                            (AppLanguage::English, "English".to_string()),
-                            (AppLanguage::Arabic, shape_arabic("العربية")),
-                        ],
-                    );
-                    if value != settings.language {
-                        settings.language = value;
-                        changed = true;
-                    }
-                });
-            });
-
-            ui.add_space(12.0);
-            ui.label(RichText::new(tr(lang, "Theme", "الثيم")).size(13.5).strong().color(p.text));
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(12.0, 8.0);
-                for (theme_val, en, ar) in [
-                    (AppTheme::OledBlack, "Dark", "داكن"),
-                    (AppTheme::OledRed, "Black & red", "أسود وأحمر"),
-                    (AppTheme::LightFluent, "Light", "فاتح"),
-                ] {
-                    if theme_tile(ui, p, theme_val, &tr(lang, en, ar), settings.theme == theme_val) {
-                        settings.theme = theme_val;
-                        apply_theme(ctx, theme_val);
-                        changed = true;
-                    }
-                }
-            });
-            ui.add_space(12.0);
-        });
-
-        ui.add_space(18.0);
-
-        // ───────────── Downloads ─────────────
-        group(ui, p, Icon::File, &tr(lang, "Downloads", "التحميلات"), |ui| {
-            row(
-                ui,
-                p,
-                &tr(lang, "Save folder", "مجلد الحفظ"),
-                &tr(lang, "New downloads are saved here.", "يتم حفظ التحميلات الجديدة هنا."),
-                false,
-                |ui| {
-                    if ghost_button(ui, p, &tr(lang, "Browse", "استعراض"), Vec2::new(90.0, 30.0), true)
-                        .clicked()
-                    {
-                        settings.download_dir = manager.browse_folder();
-                        changed = true;
-                    }
-                    egui::Frame::none()
-                        .fill(p.input_bg)
-                        .stroke(Stroke::new(1.0_f32, p.card_border))
-                        .rounding(6.0)
-                        .inner_margin(Margin::symmetric(10.0, 6.0))
-                        .show(ui, |ui| {
-                            ui.set_width(190.0);
-                            ui.add(
-                                egui::Label::new(RichText::new(&settings.download_dir).size(12.5).color(p.text))
-                                    .wrap_mode(egui::TextWrapMode::Truncate),
+        match section {
+            SettingsSection::General => {
+                group(ui, p, Icon::Grid, &tr(lang, "Appearance", "المظهر"), |ui| {
+                    row(ui, p, &tr(lang, "Language", "اللغة"), "", false, |ui| {
+                        ui.allocate_ui(Vec2::new(220.0, 36.0), |ui| {
+                            let mut value = settings.language;
+                            segmented(
+                                ui,
+                                p,
+                                &mut value,
+                                &[
+                                    (AppLanguage::English, "English".to_string()),
+                                    (AppLanguage::Arabic, shape_arabic("العربية")),
+                                ],
                             );
-                        });
-                },
-            );
-
-            row(
-                ui,
-                p,
-                &tr(lang, "Categorize downloads", "تصنيف التحميلات"),
-                &tr(lang, "Save new downloads in subfolders by file type.", "احفظ التحميلات الجديدة في مجلدات فرعية حسب نوع الملف."),
-                false,
-                |ui| changed |= toggle(ui, p, &mut settings.auto_categorize),
-            );
-
-            if settings.auto_categorize {
-                for category in Category::ALL {
-                    let (en, ar) = category.labels();
-                    let name = &mut settings.category_names[category as usize];
-                    let hint = if valid_component(name.trim()) {
-                        String::new()
-                    } else {
-                        tr(lang, "Using the default folder until the name is valid.", "يُستخدم المجلد الافتراضي حتى يصبح الاسم صالحاً.")
-                    };
-                    row(ui, p, &tr(lang, en, ar), &hint, false, |ui| {
-                        changed |= ui.add(egui::TextEdit::singleline(name)
-                            .id_salt(("download_category", category as usize))
-                            .desired_width(160.0)).changed();
-                    });
-                }
-            }
-
-            row(
-                ui,
-                p,
-                &tr(lang, "Default video quality", "جودة الفيديو الافتراضية"),
-                &tr(lang, "Used when you paste a video link.", "تُستخدم تلقائياً عند لصق رابط فيديو."),
-                false,
-                |ui| {
-                    egui::ComboBox::from_id_salt("set_qual_cb")
-                        .width(150.0)
-                        .selected_text(localize_quality(lang, &settings.default_quality))
-                        .show_ui(ui, |ui| {
-                            for opt in ["Best Available", "2160p (4K)", "1440p", "1080p", "720p"] {
-                                if ui
-                                    .selectable_value(
-                                        &mut settings.default_quality,
-                                        opt.to_string(),
-                                        localize_quality(lang, opt),
-                                    )
-                                    .clicked()
-                                {
-                                    changed = true;
-                                }
+                            if value != settings.language {
+                                settings.language = value;
+                                changed = true;
                             }
                         });
-                },
-            );
+                    });
 
-            row(
-                ui,
-                p,
-                &tr(lang, "Concurrent downloads", "التحميلات المتزامنة"),
-                &tr(lang, "Maximum number of downloads running at once.", "الحد الأقصى للتحميلات التي تعمل في الوقت نفسه."),
-                false,
-                |ui| {
-                    ui.spacing_mut().slider_width = 150.0;
-                    changed |= ui.add(egui::Slider::new(&mut settings.max_concurrent, 1..=8)).changed();
-                },
-            );
-
-            row(
-                ui,
-                p,
-                &tr(lang, "Parallel fragments", "الاتصالات المتوازية"),
-                &tr(
-                    lang,
-                    "More fragments can speed up large files but use more bandwidth.",
-                    "زيادة العدد تسرّع الملفات الكبيرة وتستهلك سرعة نت أعلى.",
-                ),
-                false,
-                |ui| {
-                    ui.spacing_mut().slider_width = 150.0;
-                    if ui
-                        .add(egui::Slider::new(&mut settings.concurrent_fragments, 2..=16))
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                },
-            );
-
-            row(
-                ui,
-                p,
-                &tr(lang, "Enable global speed limit", "تفعيل حد السرعة العام"),
-                &tr(lang, "Applies when downloads start or resume.", "يُطبّق عند بدء التحميلات أو استئنافها."),
-                false,
-                |ui| changed |= toggle(ui, p, &mut settings.speed_limit_enabled),
-            );
-
-            row(
-                ui,
-                p,
-                &tr(lang, "Global speed limit (KB/s)", "حد السرعة العام (كيلوبايت/ث)"),
-                &tr(lang, "Shared across download slots. Enter 0 for unlimited.", "يُقسّم على خانات التحميل. أدخل 0 لسرعة غير محدودة."),
-                false,
-                |ui| {
-                    changed |= ui.add(egui::DragValue::new(&mut settings.speed_limit_kib)
-                        .range(0..=MAX_SPEED_LIMIT_KIB)).changed();
-                },
-            );
-
-            row(
-                ui,
-                p,
-                &tr(lang, "Windows notifications", "إشعارات ويندوز"),
-                &tr(lang, "Notify me when a download finishes or needs attention.", "أعلمني عند اكتمال التحميل أو عند الحاجة إلى مراجعته."),
-                false,
-                |ui| changed |= toggle(ui, p, &mut settings.download_notifications),
-            );
-
-            row(
-                ui,
-                p,
-                &tr(lang, "MP3 bitrate", "جودة صوت MP3"),
-                &tr(lang, "Audio quality when saving as MP3.", "جودة الصوت عند التحميل بصيغة MP3."),
-                !cfg!(windows),
-                |ui| {
-                    ui.allocate_ui(Vec2::new(230.0, 36.0), |ui| {
-                        let options = ["128K", "192K", "320K"];
-                        let mut idx = options
-                            .iter()
-                            .position(|b| *b == settings.audio_bitrate)
-                            .unwrap_or(1);
-                        let before = idx;
-                        segmented(
-                            ui,
-                            p,
-                            &mut idx,
-                            &[
-                                (0usize, options[0].to_string()),
-                                (1usize, options[1].to_string()),
-                                (2usize, options[2].to_string()),
-                            ],
-                        );
-                        if idx != before {
-                            settings.audio_bitrate = options[idx].to_string();
-                            changed = true;
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(tr(lang, "Theme", "الثيم")).size(13.5).strong().color(p.text));
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(12.0, 8.0);
+                        for (theme_val, en, ar) in [
+                            (AppTheme::OledBlack, "Dark", "داكن"),
+                            (AppTheme::OledRed, "Black & red", "أسود وأحمر"),
+                            (AppTheme::LightFluent, "Light", "فاتح"),
+                        ] {
+                            if theme_tile(ui, p, theme_val, &tr(lang, en, ar), settings.theme == theme_val) {
+                                settings.theme = theme_val;
+                                apply_theme(ctx, theme_val);
+                                changed = true;
+                            }
                         }
                     });
-                },
-            );
+                    ui.add_space(12.0);
+                });
 
-            #[cfg(windows)]
-            row(
-                ui,
-                p,
-                &tr(lang, "After downloads finish", "بعد اكتمال التحميلات"),
-                &tr(lang, "Default action when the queue finishes successfully.", "الإجراء الافتراضي عند اكتمال قائمة التحميل بنجاح."),
-                false,
-                |ui| {
-                    let before = settings.after_completion;
-                    egui::ComboBox::from_id_salt("default_completion_action")
-                        .selected_text(super::completion_ui::action_label(lang, before))
-                        .show_ui(ui, |ui| {
-                            for action in crate::models::CompletionAction::ALL {
-                                ui.selectable_value(&mut settings.after_completion, action, super::completion_ui::action_label(lang, action));
+                ui.add_space(18.0);
+
+                #[cfg(windows)]
+                {
+                    changed |= startup_settings(ui, p, lang, settings);
+                    ui.add_space(18.0);
+                }
+            }
+            SettingsSection::Downloads => {
+                group(ui, p, Icon::File, &tr(lang, "Downloads", "التحميلات"), |ui| {
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Save folder", "مجلد الحفظ"),
+                        &tr(lang, "New downloads are saved here.", "يتم حفظ التحميلات الجديدة هنا."),
+                        false,
+                        |ui| {
+                            if ghost_button(ui, p, &tr(lang, "Browse", "استعراض"), Vec2::new(90.0, 30.0), true)
+                                .clicked()
+                            {
+                                settings.download_dir = manager.browse_folder();
+                                changed = true;
+                            }
+                            egui::Frame::none()
+                                .fill(p.input_bg)
+                                .stroke(Stroke::new(1.0_f32, p.card_border))
+                                .rounding(6.0)
+                                .inner_margin(Margin::symmetric(10.0, 6.0))
+                                .show(ui, |ui| {
+                                    ui.set_width(190.0);
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&settings.download_dir).size(12.5).color(p.text))
+                                            .wrap_mode(egui::TextWrapMode::Truncate),
+                                    );
+                                });
+                        },
+                    );
+
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Categorize downloads", "تصنيف التحميلات"),
+                        &tr(lang, "Save new downloads in subfolders by file type.", "احفظ التحميلات الجديدة في مجلدات فرعية حسب نوع الملف."),
+                        false,
+                        |ui| changed |= toggle(ui, p, &mut settings.auto_categorize),
+                    );
+
+                    if settings.auto_categorize {
+                        for category in Category::ALL {
+                            let (en, ar) = category.labels();
+                            let name = &mut settings.category_names[category as usize];
+                            let hint = if valid_component(name.trim()) {
+                                String::new()
+                            } else {
+                                tr(lang, "Using the default folder until the name is valid.", "يُستخدم المجلد الافتراضي حتى يصبح الاسم صالحاً.")
+                            };
+                            row(ui, p, &tr(lang, en, ar), &hint, false, |ui| {
+                                changed |= ui.add(egui::TextEdit::singleline(name)
+                                    .id_salt(("download_category", category as usize))
+                                    .desired_width(160.0)).changed();
+                            });
+                        }
+                    }
+
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Default video quality", "جودة الفيديو الافتراضية"),
+                        &tr(lang, "Used when you paste a video link.", "تُستخدم تلقائياً عند لصق رابط فيديو."),
+                        false,
+                        |ui| {
+                            egui::ComboBox::from_id_salt("set_qual_cb")
+                                .width(150.0)
+                                .selected_text(localize_quality(lang, &settings.default_quality))
+                                .show_ui(ui, |ui| {
+                                    for opt in ["Best Available", "2160p (4K)", "1440p", "1080p", "720p"] {
+                                        if ui
+                                            .selectable_value(
+                                                &mut settings.default_quality,
+                                                opt.to_string(),
+                                                localize_quality(lang, opt),
+                                            )
+                                            .clicked()
+                                        {
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                        },
+                    );
+
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Concurrent downloads", "التحميلات المتزامنة"),
+                        &tr(lang, "Maximum number of downloads running at once.", "الحد الأقصى للتحميلات التي تعمل في الوقت نفسه."),
+                        false,
+                        |ui| {
+                            ui.spacing_mut().slider_width = 150.0;
+                            changed |= ui.add(egui::Slider::new(&mut settings.max_concurrent, 1..=8)).changed();
+                        },
+                    );
+
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Parallel fragments", "الاتصالات المتوازية"),
+                        &tr(
+                            lang,
+                            "More fragments can speed up large files but use more bandwidth.",
+                            "زيادة العدد تسرّع الملفات الكبيرة وتستهلك سرعة نت أعلى.",
+                        ),
+                        false,
+                        |ui| {
+                            ui.spacing_mut().slider_width = 150.0;
+                            if ui
+                                .add(egui::Slider::new(&mut settings.concurrent_fragments, 2..=16))
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                        },
+                    );
+
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Enable global speed limit", "تفعيل حد السرعة العام"),
+                        &tr(lang, "Applies when downloads start or resume.", "يُطبّق عند بدء التحميلات أو استئنافها."),
+                        false,
+                        |ui| changed |= toggle(ui, p, &mut settings.speed_limit_enabled),
+                    );
+
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Global speed limit (KB/s)", "حد السرعة العام (كيلوبايت/ث)"),
+                        &tr(lang, "Shared across download slots. Enter 0 for unlimited.", "يُقسّم على خانات التحميل. أدخل 0 لسرعة غير محدودة."),
+                        false,
+                        |ui| {
+                            changed |= ui.add(egui::DragValue::new(&mut settings.speed_limit_kib)
+                                .range(0..=MAX_SPEED_LIMIT_KIB)).changed();
+                        },
+                    );
+
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Windows notifications", "إشعارات ويندوز"),
+                        &tr(lang, "Notify me when a download finishes or needs attention.", "أعلمني عند اكتمال التحميل أو عند الحاجة إلى مراجعته."),
+                        false,
+                        |ui| changed |= toggle(ui, p, &mut settings.download_notifications),
+                    );
+
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "MP3 bitrate", "جودة صوت MP3"),
+                        &tr(lang, "Audio quality when saving as MP3.", "جودة الصوت عند التحميل بصيغة MP3."),
+                        !cfg!(windows),
+                        |ui| {
+                            ui.allocate_ui(Vec2::new(230.0, 36.0), |ui| {
+                                let options = ["128K", "192K", "320K"];
+                                let mut idx = options
+                                    .iter()
+                                    .position(|b| *b == settings.audio_bitrate)
+                                    .unwrap_or(1);
+                                let before = idx;
+                                segmented(
+                                    ui,
+                                    p,
+                                    &mut idx,
+                                    &[
+                                        (0usize, options[0].to_string()),
+                                        (1usize, options[1].to_string()),
+                                        (2usize, options[2].to_string()),
+                                    ],
+                                );
+                                if idx != before {
+                                    settings.audio_bitrate = options[idx].to_string();
+                                    changed = true;
+                                }
+                            });
+                        },
+                    );
+
+                    #[cfg(windows)]
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "After downloads finish", "بعد اكتمال التحميلات"),
+                        &tr(lang, "Default action when the queue finishes successfully.", "الإجراء الافتراضي عند اكتمال قائمة التحميل بنجاح."),
+                        false,
+                        |ui| {
+                            let before = settings.after_completion;
+                            egui::ComboBox::from_id_salt("default_completion_action")
+                                .selected_text(super::completion_ui::action_label(lang, before))
+                                .show_ui(ui, |ui| {
+                                    for action in crate::models::CompletionAction::ALL {
+                                        ui.selectable_value(&mut settings.after_completion, action, super::completion_ui::action_label(lang, action));
+                                    }
+                                });
+                            changed |= before != settings.after_completion;
+                        },
+                    );
+
+                    #[cfg(windows)]
+                    {
+                        let updater = crate::ytdlp_update::Updater::get(ctx);
+                        let state = updater.snapshot();
+                        let hint = ytdlp_status(lang, &state);
+                        let can_update = !state.status.busy();
+                        row(ui, p, &tr(lang, "yt-dlp", "أداة yt-dlp"), &hint, true, |ui| {
+                            if ghost_button(ui, p, &tr(lang, "Update yt-dlp", "تحديث yt-dlp"), Vec2::new(124.0, 30.0), can_update)
+                                .clicked() && can_update
+                            {
+                                updater.start(ctx);
                             }
                         });
-                    changed |= before != settings.after_completion;
-                },
-            );
-
-            #[cfg(windows)]
-            {
-                let updater = crate::ytdlp_update::Updater::get(ctx);
-                let state = updater.snapshot();
-                let hint = ytdlp_status(lang, &state);
-                let can_update = !state.status.busy();
-                row(ui, p, &tr(lang, "yt-dlp", "أداة yt-dlp"), &hint, true, |ui| {
-                    if ghost_button(ui, p, &tr(lang, "Update yt-dlp", "تحديث yt-dlp"), Vec2::new(124.0, 30.0), can_update)
-                        .clicked() && can_update
-                    {
-                        updater.start(ctx);
                     }
                 });
+
+                ui.add_space(18.0);
+
             }
-        });
+            SettingsSection::Queue => {
+                changed |= schedule_settings(ui, p, lang, &mut settings.schedule);
+                ui.add_space(18.0);
+                group(ui, p, Icon::Clock, &tr(lang, "Download history", "سجل التحميلات"), |ui| {
+                    row(
+                        ui, p, &tr(lang, "Maximum history records", "الحد الأقصى لسجلات التحميل"),
+                        &tr(lang, "Older records are removed when the limit is reached.", "تُزال السجلات الأقدم عند بلوغ الحد."),
+                        true, |ui| {
+                            let draft_id = egui::Id::new("history_limit_draft");
+                            let mut draft = ui.data(|data| data.get_temp::<u32>(draft_id))
+                                .unwrap_or(settings.history_limit);
+                            let apply = ghost_button(ui, p, &tr(lang, "Apply", "تطبيق"), Vec2::new(76.0, 30.0),
+                                draft != settings.history_limit).clicked();
+                            ui.add(egui::DragValue::new(&mut draft).range(1..=crate::models::MAX_HISTORY_LIMIT));
+                            if apply && draft != settings.history_limit {
+                                settings.history_limit = draft;
+                                changed = true;
+                            }
+                            ui.data_mut(|data| data.insert_temp(draft_id, draft));
+                        },
+                    );
+                });
+                ui.add_space(18.0);
+            }
+            SettingsSection::Connections => {
+                changed |= network_settings(ui, p, lang, settings);
+                ui.add_space(18.0);
 
-        ui.add_space(18.0);
+                group(ui, p, Icon::Globe, &tr(lang, "Browser & automation", "المتصفح والأتمتة"), |ui| {
+                    row(
+                        ui, p, &tr(lang, "Browser cookies for media", "ملفات تعريف الارتباط للوسائط"),
+                        &tr(lang, "Let yt-dlp use your chosen browser’s signed-in session.", "اسمح لأداة yt-dlp باستخدام جلسة تسجيل الدخول في المتصفح المحدد."),
+                        false, |ui| {
+                            let before = settings.cookies_from_browser;
+                            egui::ComboBox::from_id_salt("media_cookie_browser")
+                                .width(140.0)
+                                .selected_text(cookie_browser_label(lang, before))
+                                .show_ui(ui, |ui| {
+                                    for browser in CookieBrowser::ALL {
+                                        ui.selectable_value(&mut settings.cookies_from_browser, browser,
+                                            cookie_browser_label(lang, browser));
+                                    }
+                                });
+                            changed |= settings.cookies_from_browser != before;
+                        },
+                    );
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Detect copied links", "التقاط الروابط المنسوخة"),
+                        &tr(
+                            lang,
+                            "Offer to download video links (YouTube, TikTok, X, Facebook) when you copy them.",
+                            "اعرض التحميل تلقائياً عند نسخ رابط فيديو (يوتيوب، تيك توك، X، فيسبوك).",
+                        ),
+                        false,
+                        |ui| {
+                            if toggle(ui, p, &mut settings.clipboard_monitor) {
+                                changed = true;
+                            }
+                        },
+                    );
 
-        changed |= schedule_settings(ui, p, lang, &mut settings.schedule);
-        ui.add_space(18.0);
-        #[cfg(windows)]
-        {
-            changed |= startup_settings(ui, p, lang, settings);
-            ui.add_space(18.0);
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Local bridge", "الاتصال المحلي"),
+                        &tr(
+                            lang,
+                            "The browser extension talks to AD-DM through this address.",
+                            "إضافة المتصفح تتصل بالبرنامج من خلال هذا العنوان.",
+                        ),
+                        false,
+                        |ui| {
+                            ui.label(RichText::new("127.0.0.1:47890").font(FontId::monospace(12.5)).color(p.muted));
+                            status_dot(ui, p.success);
+                        },
+                    );
+
+                    if let Some((browser_name, ver)) = &live_ext {
+                        let en = format!("Extension active via {} (v{})", browser_name, ver);
+                        let ar = format!("الإضافة متصلة ونشطة في {} (v{})", browser_name, ver);
+                        row(ui, p, &tr(lang, &en, &ar), "", false, |ui| {
+                            status_dot(ui, p.success);
+                        });
+                    }
+
+                    for browser in &ext_report.browsers {
+                        if !browser.browser_found {
+                            continue;
+                        }
+                        let is_live = live_ext
+                            .as_ref()
+                            .map(|(b, _)| b.eq_ignore_ascii_case(browser.name))
+                            .unwrap_or(false);
+                        let installed = browser.installed || is_live;
+                        let enabled = (browser.installed && browser.enabled) || is_live;
+                        let (dot, en, ar) = if installed && enabled {
+                            (p.success, "Installed & enabled", "مثبتة ومفعّلة")
+                        } else if installed {
+                            (p.accent, "Installed, disabled in browser", "مثبتة لكن معطّلة")
+                        } else {
+                            (p.muted, "Not installed", "غير مثبتة")
+                        };
+                        row(ui, p, browser.name, &tr(lang, en, ar), false, |ui| {
+                            if !installed
+                                && ghost_button(ui, p, &tr(lang, "Connect", "ربط"), Vec2::new(90.0, 30.0), true).clicked()
+                            {
+                                let _ = open_browser_extensions_setup(browser, ext_dir.as_deref());
+                                *open_wizard = true;
+                            }
+                            status_dot(ui, dot);
+                        });
+                    }
+
+                    ui.add_space(12.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                        let size = Vec2::new(124.0, 32.0);
+                        if ghost_button(ui, p, &tr(lang, "Setup guide", "دليل الربط"), size, true).clicked() {
+                            *open_wizard = true;
+                        }
+                        if ghost_button(ui, p, &tr(lang, "Re-check", "إعادة فحص"), size, true).clicked() {
+                            rescan = true;
+                        }
+                        if ghost_button(ui, p, &tr(lang, "Copy path", "نسخ المسار"), size, true).clicked() {
+                            let _ = copy_extension_path(ext_dir.as_deref());
+                        }
+                        if ghost_button(ui, p, &tr(lang, "Open folder", "فتح المجلد"), size, true).clicked() {
+                            open_extension_folder(ext_dir.as_deref());
+                        }
+                    });
+                    ui.add_space(14.0);
+                });
+
+            }
         }
-        group(ui, p, Icon::Clock, &tr(lang, "Download history", "سجل التحميلات"), |ui| {
-            row(
-                ui, p, &tr(lang, "Maximum history records", "الحد الأقصى لسجلات التحميل"),
-                &tr(lang, "Older records are removed when the limit is reached.", "تُزال السجلات الأقدم عند بلوغ الحد."),
-                true, |ui| {
-                    let draft_id = egui::Id::new("history_limit_draft");
-                    let mut draft = ui.data(|data| data.get_temp::<u32>(draft_id))
-                        .unwrap_or(settings.history_limit);
-                    let apply = ghost_button(ui, p, &tr(lang, "Apply", "تطبيق"), Vec2::new(76.0, 30.0),
-                        draft != settings.history_limit).clicked();
-                    ui.add(egui::DragValue::new(&mut draft).range(1..=crate::models::MAX_HISTORY_LIMIT));
-                    if apply && draft != settings.history_limit {
-                        settings.history_limit = draft;
-                        changed = true;
-                    }
-                    ui.data_mut(|data| data.insert_temp(draft_id, draft));
-                },
-            );
-        });
-        ui.add_space(18.0);
-        changed |= network_settings(ui, p, lang, settings);
-        ui.add_space(18.0);
-
-        // ───────────── Browser & automation ─────────────
-        group(ui, p, Icon::Globe, &tr(lang, "Browser & automation", "المتصفح والأتمتة"), |ui| {
-            row(
-                ui, p, &tr(lang, "Browser cookies for media", "ملفات تعريف الارتباط للوسائط"),
-                &tr(lang, "Let yt-dlp use your chosen browser’s signed-in session.", "اسمح لأداة yt-dlp باستخدام جلسة تسجيل الدخول في المتصفح المحدد."),
-                false, |ui| {
-                    let before = settings.cookies_from_browser;
-                    egui::ComboBox::from_id_salt("media_cookie_browser")
-                        .width(140.0)
-                        .selected_text(cookie_browser_label(lang, before))
-                        .show_ui(ui, |ui| {
-                            for browser in CookieBrowser::ALL {
-                                ui.selectable_value(&mut settings.cookies_from_browser, browser,
-                                    cookie_browser_label(lang, browser));
-                            }
-                        });
-                    changed |= settings.cookies_from_browser != before;
-                },
-            );
-            row(
-                ui,
-                p,
-                &tr(lang, "Detect copied links", "التقاط الروابط المنسوخة"),
-                &tr(
-                    lang,
-                    "Offer to download video links (YouTube, TikTok, X, Facebook) when you copy them.",
-                    "اعرض التحميل تلقائياً عند نسخ رابط فيديو (يوتيوب، تيك توك، X، فيسبوك).",
-                ),
-                false,
-                |ui| {
-                    if toggle(ui, p, &mut settings.clipboard_monitor) {
-                        changed = true;
-                    }
-                },
-            );
-
-            row(
-                ui,
-                p,
-                &tr(lang, "Local bridge", "الاتصال المحلي"),
-                &tr(
-                    lang,
-                    "The browser extension talks to AD-DM through this address.",
-                    "إضافة المتصفح تتصل بالبرنامج من خلال هذا العنوان.",
-                ),
-                false,
-                |ui| {
-                    ui.label(RichText::new("127.0.0.1:47890").font(FontId::monospace(12.5)).color(p.muted));
-                    status_dot(ui, p.success);
-                },
-            );
-
-            if let Some((browser_name, ver)) = &live_ext {
-                let en = format!("Extension active via {} (v{})", browser_name, ver);
-                let ar = format!("الإضافة متصلة ونشطة في {} (v{})", browser_name, ver);
-                row(ui, p, &tr(lang, &en, &ar), "", false, |ui| {
-                    status_dot(ui, p.success);
-                });
-            }
-
-            for browser in &ext_report.browsers {
-                if !browser.browser_found {
-                    continue;
-                }
-                let is_live = live_ext
-                    .as_ref()
-                    .map(|(b, _)| b.eq_ignore_ascii_case(browser.name))
-                    .unwrap_or(false);
-                let installed = browser.installed || is_live;
-                let enabled = (browser.installed && browser.enabled) || is_live;
-                let (dot, en, ar) = if installed && enabled {
-                    (p.success, "Installed & enabled", "مثبتة ومفعّلة")
-                } else if installed {
-                    (p.accent, "Installed, disabled in browser", "مثبتة لكن معطّلة")
-                } else {
-                    (p.muted, "Not installed", "غير مثبتة")
-                };
-                row(ui, p, browser.name, &tr(lang, en, ar), false, |ui| {
-                    if !installed
-                        && ghost_button(ui, p, &tr(lang, "Connect", "ربط"), Vec2::new(90.0, 30.0), true).clicked()
-                    {
-                        let _ = open_browser_extensions_setup(browser, ext_dir.as_deref());
-                        *open_wizard = true;
-                    }
-                    status_dot(ui, dot);
-                });
-            }
-
-            ui.add_space(12.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                let size = Vec2::new(124.0, 32.0);
-                if ghost_button(ui, p, &tr(lang, "Setup guide", "دليل الربط"), size, true).clicked() {
-                    *open_wizard = true;
-                }
-                if ghost_button(ui, p, &tr(lang, "Re-check", "إعادة فحص"), size, true).clicked() {
-                    rescan = true;
-                }
-                if ghost_button(ui, p, &tr(lang, "Copy path", "نسخ المسار"), size, true).clicked() {
-                    let _ = copy_extension_path(ext_dir.as_deref());
-                }
-                if ghost_button(ui, p, &tr(lang, "Open folder", "فتح المجلد"), size, true).clicked() {
-                    open_extension_folder(ext_dir.as_deref());
-                }
-            });
-            ui.add_space(14.0);
-        });
-
-        ui.add_space(16.0);
+        ui.add_space(8.0);
     });
 
     if rescan {

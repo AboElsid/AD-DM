@@ -217,7 +217,7 @@ impl eframe::App for AdDmApp {
         }
 
         let avail_w = ctx.available_rect().width();
-        let side = ((avail_w - 1120.0) / 2.0).max(0.0) + 32.0;
+        let side = ((avail_w - 1180.0) / 2.0).max(0.0) + 20.0;
 
         let mut dismiss_banner = false;
         let mut history_requeued = false;
@@ -225,7 +225,7 @@ impl eframe::App for AdDmApp {
             .frame(egui::Frame::none().fill(p.bg).inner_margin(Margin {
                 left: side,
                 right: side,
-                top: 24.0,
+                top: 20.0,
                 bottom: 16.0,
             }))
             .show(ctx, |ui| match self.active_tab {

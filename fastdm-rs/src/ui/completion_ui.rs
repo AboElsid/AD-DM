@@ -21,23 +21,27 @@ pub fn queue_action_picker(ui: &mut egui::Ui, lang: AppLanguage, manager: &Downl
     let before = manager.queue_completion_action();
     let mut selected = before;
     let use_default = tr(lang, "Use Settings", "استخدام الإعدادات");
-    ui.label(tr(
-        lang,
-        "When this queue finishes",
-        "عند اكتمال هذه القائمة",
-    ));
-    egui::ComboBox::from_id_salt("queue_completion_action")
-        .selected_text(
-            before
-                .map(|action| action_label(lang, action))
-                .unwrap_or_else(|| use_default.clone()),
-        )
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut selected, None, use_default);
-            for action in CompletionAction::ALL {
-                ui.selectable_value(&mut selected, Some(action), action_label(lang, action));
+    ui.menu_button(
+        tr(lang, "When this queue finishes", "عند اكتمال هذه القائمة"),
+        |ui| {
+            if ui
+                .selectable_label(selected.is_none(), use_default)
+                .clicked()
+            {
+                selected = None;
+                ui.close_menu();
             }
-        });
+            for action in CompletionAction::ALL {
+                if ui
+                    .selectable_label(selected == Some(action), action_label(lang, action))
+                    .clicked()
+                {
+                    selected = Some(action);
+                    ui.close_menu();
+                }
+            }
+        },
+    );
     if selected != before {
         manager.set_queue_completion_action(selected);
     }
