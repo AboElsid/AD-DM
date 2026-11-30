@@ -151,7 +151,7 @@ fn can_open_automatically(path: &Path) -> bool {
     )
 }
 
-fn open_file(path: &Path) -> anyhow::Result<()> {
+pub(crate) fn open_file(path: &Path) -> anyhow::Result<()> {
     let path: Vec<_> = std::path::absolute(path)?
         .as_os_str()
         .encode_wide()

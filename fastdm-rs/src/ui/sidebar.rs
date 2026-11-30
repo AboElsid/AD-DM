@@ -30,6 +30,10 @@ pub fn render_rail(
                 if rail_item(ui, p, Icon::Grid, &dl, Some(active_cnt), *active_tab == NavTab::All) {
                     *active_tab = NavTab::All;
                 }
+                let history = tr(lang, "History", "السجل");
+                if rail_item(ui, p, Icon::Clock, &history, None, *active_tab == NavTab::History) {
+                    *active_tab = NavTab::History;
+                }
                 let st = tr(lang, "Settings", "الإعدادات");
                 if rail_item(ui, p, Icon::Sliders, &st, None, *active_tab == NavTab::Settings) {
                     *active_tab = NavTab::Settings;

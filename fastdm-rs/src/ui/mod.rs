@@ -2,6 +2,7 @@ pub mod about_view;
 #[cfg(windows)]
 mod completion_ui;
 mod extension_ui;
+mod history_view;
 mod link_import_ui;
 #[cfg(windows)]
 mod native_drop;
@@ -36,6 +37,7 @@ use extension_ui::{render_extension_strip, render_extension_wizard};
 #[derive(PartialEq, Clone, Copy)]
 pub enum NavTab {
     All,
+    History,
     Settings,
     About,
 }
@@ -53,6 +55,7 @@ pub struct AdDmApp {
     show_ext_wizard: bool,
     ext_copied_flash: Option<Instant>,
     queue_view: QueueView,
+    history: history_view::HistoryView,
     importer: link_import_ui::LinkImport,
     #[cfg(windows)]
     native_drop: Option<native_drop::NativeDrop>,
@@ -88,6 +91,7 @@ impl AdDmApp {
             show_ext_wizard: false,
             ext_copied_flash: None,
             queue_view: QueueView::default(),
+            history: history_view::HistoryView::default(),
             importer: link_import_ui::LinkImport::default(),
             #[cfg(windows)]
             native_drop: native_drop::NativeDrop::register(cc),
@@ -205,6 +209,7 @@ impl eframe::App for AdDmApp {
         let side = ((avail_w - 1120.0) / 2.0).max(0.0) + 32.0;
 
         let mut dismiss_banner = false;
+        let mut history_requeued = false;
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(p.bg).inner_margin(Margin {
                 left: side,
@@ -242,6 +247,11 @@ impl eframe::App for AdDmApp {
                         self.composer.open(self.settings.default_quality.clone());
                     }
                 }
+                NavTab::History => {
+                    history_requeued = self.history.show(
+                        ui, p, self.settings.language, &self.manager, &self.rt_handle,
+                    );
+                }
                 NavTab::Settings => {
                     #[cfg(windows)]
                     let _runtime = self.rt_handle.enter();
@@ -259,6 +269,10 @@ impl eframe::App for AdDmApp {
                     render_about_view(ui, p, self.settings.language);
                 }
             });
+        if history_requeued {
+            self.active_tab = NavTab::All;
+            self.queue_view.show_all();
+        }
 
         if self.queue_view.take_import_request() {
             if let Some(files) = rfd::FileDialog::new()

@@ -316,6 +316,26 @@ pub fn render_settings_view(
 
         changed |= schedule_settings(ui, p, lang, &mut settings.schedule);
         ui.add_space(18.0);
+        group(ui, p, Icon::Clock, &tr(lang, "Download history", "سجل التحميلات"), |ui| {
+            row(
+                ui, p, &tr(lang, "Maximum history records", "الحد الأقصى لسجلات التحميل"),
+                &tr(lang, "Older records are removed when the limit is reached.", "تُزال السجلات الأقدم عند بلوغ الحد."),
+                true, |ui| {
+                    let draft_id = egui::Id::new("history_limit_draft");
+                    let mut draft = ui.data(|data| data.get_temp::<u32>(draft_id))
+                        .unwrap_or(settings.history_limit);
+                    let apply = ghost_button(ui, p, &tr(lang, "Apply", "تطبيق"), Vec2::new(76.0, 30.0),
+                        draft != settings.history_limit).clicked();
+                    ui.add(egui::DragValue::new(&mut draft).range(1..=crate::models::MAX_HISTORY_LIMIT));
+                    if apply && draft != settings.history_limit {
+                        settings.history_limit = draft;
+                        changed = true;
+                    }
+                    ui.data_mut(|data| data.insert_temp(draft_id, draft));
+                },
+            );
+        });
+        ui.add_space(18.0);
         changed |= network_settings(ui, p, lang, settings);
         ui.add_space(18.0);
 

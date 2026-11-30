@@ -7,7 +7,7 @@ use std::sync::{
 
 use uuid::Uuid;
 
-use crate::queue_store::QueueStore;
+use crate::queue_store::{HistoryEntry, QueueStore};
 #[cfg(windows)]
 use crate::{completion::{PowerRequest, QueueCompletion}, models::CompletionAction};
 
@@ -58,7 +58,7 @@ impl DownloadManager {
             .and_then(|s| serde_json::from_str::<AppSettings>(&s).ok())
             .unwrap_or_default();
 
-        let (store, mut loaded_tasks) = QueueStore::open(&app_config_dir())?;
+        let (store, mut loaded_tasks) = QueueStore::open(&app_config_dir(), loaded_settings.history_limit)?;
         for task in &mut loaded_tasks {
             if task.state == "running" {
                 task.state = "queued".into();
@@ -93,7 +93,8 @@ impl DownloadManager {
 
     pub fn persist_tasks(&self) {
         let tasks = self.tasks.lock().unwrap();
-        if let Err(error) = self.store.lock().unwrap().save(&tasks) {
+        let limit = self.settings.lock().unwrap().history_limit;
+        if let Err(error) = self.store.lock().unwrap().save(&tasks, limit) {
             eprintln!("Could not save download queue: {error}");
         }
     }
@@ -103,7 +104,12 @@ impl DownloadManager {
     }
 
     pub fn save_settings(&self, new_settings: AppSettings) {
-        *self.settings.lock().unwrap() = new_settings.clone();
+        let before = std::mem::replace(&mut *self.settings.lock().unwrap(), new_settings.clone());
+        if before.history_limit != new_settings.history_limit {
+            if let Err(error) = self.store.lock().unwrap().set_history_limit(new_settings.history_limit) {
+                eprintln!("Could not trim download history: {error}");
+            }
+        }
         let path = settings_path();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -111,6 +117,10 @@ impl DownloadManager {
         if let Ok(json) = serde_json::to_string_pretty(&new_settings) {
             let _ = std::fs::write(path, json);
         }
+    }
+
+    pub fn download_history(&self, previous: Option<u64>) -> anyhow::Result<Option<(u64, Vec<HistoryEntry>)>> {
+        self.store.lock().unwrap().history_since(previous)
     }
 
     pub fn get_state(&self) -> StateResponse {
@@ -181,6 +191,9 @@ impl DownloadManager {
                     t.status = SCHEDULE_WAIT.into();
                 }
                 if t.state != prev {
+                    if t.state == "done" {
+                        self.store.lock().unwrap().stage_completed(t);
+                    }
                     if t.requires_browser_session && (t.state == "done" || t.status == "Cancelled") {
                         self.browser_sessions.lock().unwrap().remove(id);
                     }
@@ -515,11 +528,11 @@ impl DownloadManager {
             url: req.url,
             title: if req.title.is_empty() { "Fetching...".to_string() } else { req.title },
             badge,
-            state: "queued".into(),
+            state: if req.requires_browser_session { "paused" } else { "queued" }.into(),
             progress: 0.0,
             speed_bytes_per_sec: None,
             eta_seconds: None,
-            status: "Queued".into(),
+            status: if req.requires_browser_session { crate::browser_session::SESSION_NEEDED } else { "Queued" }.into(),
             save_dir,
             mode: req.mode,
             quality: req.quality,
@@ -538,7 +551,7 @@ impl DownloadManager {
             speed_limit_kib: 0,
             priority: DownloadPriority::default(),
             integrity: Default::default(),
-            requires_browser_session: false,
+            requires_browser_session: req.requires_browser_session,
             filename_hint: req.filename_hint,
         }
     }

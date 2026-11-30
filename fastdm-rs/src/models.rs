@@ -66,6 +66,8 @@ pub struct AppSettings {
     pub custom_user_agent: String,
     #[serde(default)]
     pub cookies_from_browser: crate::browser_session::CookieBrowser,
+    #[serde(default = "default_history_limit")]
+    pub history_limit: u32,
     #[serde(default)]
     pub auto_categorize: bool,
     #[serde(default = "crate::categories::default_category_names")]
@@ -97,6 +99,7 @@ impl Default for AppSettings {
             proxy: Default::default(),
             custom_user_agent: String::new(),
             cookies_from_browser: Default::default(),
+            history_limit: default_history_limit(),
             auto_categorize: false,
             category_names: crate::categories::default_category_names(),
             audio_bitrate: "192K".to_string(),
@@ -112,6 +115,12 @@ fn default_max_concurrent() -> usize {
 
 fn speed_limit_enabled_default() -> bool {
     true
+}
+
+pub const MAX_HISTORY_LIMIT: u32 = 10_000;
+
+fn default_history_limit() -> u32 {
+    1_000
 }
 
 pub const MAX_SPEED_LIMIT_KIB: u32 = 1024 * 1024;
@@ -224,6 +233,8 @@ pub struct DownloadRequest {
     pub filename_hint: Option<String>,
     #[serde(default)]
     pub open_only: bool,
+    #[serde(skip)]
+    pub requires_browser_session: bool,
 }
 
 fn legacy_partial_default() -> bool {
@@ -287,6 +298,7 @@ impl Default for DownloadRequest {
             extension_origin: String::new(),
             filename_hint: None,
             open_only: false,
+            requires_browser_session: false,
         }
     }
 }
