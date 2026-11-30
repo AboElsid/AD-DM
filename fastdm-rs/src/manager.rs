@@ -16,7 +16,7 @@ use crate::config::{is_media_url, url_filename, DIRECT_EXTENSIONS};
 use crate::engines::{direct::run_direct, media::run_media};
 use crate::models::{AppSettings, DownloadRequest, DownloadTask, StateResponse};
 
-fn app_config_dir() -> PathBuf {
+pub(crate) fn app_config_dir() -> PathBuf {
     if let Some(path) = std::env::var_os("AD_DM_DATA_DIR").filter(|value| !value.is_empty()) {
         return PathBuf::from(path);
     }

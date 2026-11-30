@@ -26,11 +26,23 @@ pub const DIRECT_EXTENSIONS: &[&str] = &[
 ];
 
 pub fn ytdlp_path() -> String {
+    #[cfg(windows)]
+    {
+        let managed = managed_ytdlp_path();
+        if managed.is_file() {
+            return managed.to_string_lossy().into_owned();
+        }
+    }
     let executable = std::env::current_exe().ok();
     let working_directory = std::env::current_dir().ok();
     find_ytdlp(executable.as_deref(), working_directory.as_deref())
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| "yt-dlp".to_owned())
+}
+
+#[cfg(windows)]
+pub fn managed_ytdlp_path() -> std::path::PathBuf {
+    crate::manager::app_config_dir().join("runtime").join("yt-dlp.exe")
 }
 
 fn find_ytdlp(

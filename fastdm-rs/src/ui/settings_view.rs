@@ -280,7 +280,7 @@ pub fn render_settings_view(
                 p,
                 &tr(lang, "After downloads finish", "بعد اكتمال التحميلات"),
                 &tr(lang, "Default action when the queue finishes successfully.", "الإجراء الافتراضي عند اكتمال قائمة التحميل بنجاح."),
-                true,
+                false,
                 |ui| {
                     let before = settings.after_completion;
                     egui::ComboBox::from_id_salt("default_completion_action")
@@ -293,6 +293,21 @@ pub fn render_settings_view(
                     changed |= before != settings.after_completion;
                 },
             );
+
+            #[cfg(windows)]
+            {
+                let updater = crate::ytdlp_update::Updater::get(ctx);
+                let state = updater.snapshot();
+                let hint = ytdlp_status(lang, &state);
+                let can_update = !state.status.busy();
+                row(ui, p, &tr(lang, "yt-dlp", "أداة yt-dlp"), &hint, true, |ui| {
+                    if ghost_button(ui, p, &tr(lang, "Update yt-dlp", "تحديث yt-dlp"), Vec2::new(124.0, 30.0), can_update)
+                        .clicked() && can_update
+                    {
+                        updater.start(ctx);
+                    }
+                });
+            }
         });
 
         ui.add_space(18.0);
@@ -399,6 +414,34 @@ pub fn render_settings_view(
         let t = ui.input(|i| i.time);
         ui.data_mut(|d| d.insert_temp(saved_id, t));
         ui.ctx().request_repaint();
+    }
+}
+
+#[cfg(windows)]
+fn ytdlp_status(lang: AppLanguage, state: &crate::ytdlp_update::UpdateState) -> String {
+    use crate::ytdlp_update::UpdateStatus;
+
+    let status = match state.status {
+        UpdateStatus::CheckingVersion => tr(lang, "Reading installed version…", "جارٍ قراءة الإصدار المثبّت…"),
+        UpdateStatus::Ready => String::new(),
+        UpdateStatus::Missing => tr(lang, "yt-dlp was not found.", "لم يتم العثور على yt-dlp."),
+        UpdateStatus::CheckingRelease => tr(lang, "Checking the latest release…", "جارٍ التحقق من أحدث إصدار…"),
+        UpdateStatus::Downloading { received, total } => {
+            let progress = match total {
+                Some(total) if total > 0 => format!("{}%", received * 100 / total),
+                _ => crate::config::format_bytes(received),
+            };
+            tr(lang, &format!("Downloading… {progress}"), &format!("جارٍ التنزيل… {progress}"))
+        }
+        UpdateStatus::Verifying => tr(lang, "Verifying the download…", "جارٍ التحقق من الملف المنزّل…"),
+        UpdateStatus::UpToDate => tr(lang, "Already up to date.", "الإصدار محدّث بالفعل."),
+        UpdateStatus::Updated => tr(lang, "Update installed.", "تم تثبيت التحديث."),
+        UpdateStatus::Failed => tr(lang, "Could not update yt-dlp. Try again.", "تعذّر تحديث yt-dlp. حاول مجدداً."),
+    };
+    match (&state.version, status.is_empty()) {
+        (Some(version), true) => tr(lang, &format!("Version {version}"), &format!("الإصدار {version}")),
+        (Some(version), false) => format!("{}  ·  {status}", tr(lang, &format!("Version {version}"), &format!("الإصدار {version}"))),
+        (None, _) => status,
     }
 }
 

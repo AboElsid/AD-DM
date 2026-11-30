@@ -214,6 +214,8 @@ impl eframe::App for AdDmApp {
                     }
                 }
                 NavTab::Settings => {
+                    #[cfg(windows)]
+                    let _runtime = self.rt_handle.enter();
                     render_settings_view(
                         ctx,
                         ui,

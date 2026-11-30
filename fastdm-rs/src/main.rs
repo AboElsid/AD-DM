@@ -13,6 +13,8 @@ mod notifications;
 mod server;
 mod queue_store;
 mod ui;
+#[cfg(windows)]
+mod ytdlp_update;
 
 use std::sync::Arc;
 
