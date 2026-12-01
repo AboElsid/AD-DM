@@ -5,6 +5,7 @@ mod extension_ui;
 mod captured_download_ui;
 mod history_view;
 mod link_import_ui;
+mod notifications_ui;
 #[cfg(windows)]
 mod native_drop;
 #[cfg(windows)]
@@ -47,6 +48,7 @@ pub struct AdDmApp {
     settings: AppSettings,
     composer: ComposerState,
     captured_download: captured_download_ui::CapturedDownloadDialog,
+    download_notices: notifications_ui::DownloadNotices,
     #[cfg(windows)]
     app_updater: crate::app_update::Updater,
     active_tab: NavTab,
@@ -99,6 +101,7 @@ impl AdDmApp {
             settings,
             composer,
             captured_download: Default::default(),
+            download_notices: Default::default(),
             #[cfg(windows)]
             app_updater,
             active_tab: NavTab::All,
@@ -159,6 +162,7 @@ impl eframe::App for AdDmApp {
         #[cfg(not(windows))]
         let _ = (show, frame);
         ctx.request_repaint_after(Duration::from_millis(120));
+        self.download_notices.receive(self.manager.take_download_notices());
         self.check_clipboard();
         #[cfg(windows)]
         let dropped = self
@@ -253,6 +257,7 @@ impl eframe::App for AdDmApp {
                 NavTab::All => {
                     self.queue_view.actions_blocked = self.composer.is_open()
                         || self.show_ext_wizard
+                        || self.download_notices.has_completion()
                         || self.manager.pending_captured_download().is_some();
                     self.importer.status(ui, p, self.settings.language);
                     if render_downloads_view(
@@ -366,6 +371,20 @@ impl eframe::App for AdDmApp {
         {
             let _guard = self.rt_handle.enter();
             if let Some(id) = self.captured_download.show(ctx, p, self.settings.language, &self.manager) {
+                self.active_tab = NavTab::All;
+                self.queue_view.show_added(Some(id));
+            }
+        }
+        #[cfg(windows)]
+        let power_prompt_pending = self.manager.pending_power_action().is_some();
+        #[cfg(not(windows))]
+        let power_prompt_pending = false;
+        if !power_prompt_pending
+            && !self.composer.is_open()
+            && !self.show_ext_wizard
+            && self.manager.pending_captured_download().is_none()
+        {
+            if let Some(id) = self.download_notices.show(ctx, p, self.settings.language) {
                 self.active_tab = NavTab::All;
                 self.queue_view.show_added(Some(id));
             }

@@ -1,6 +1,6 @@
 [package]
 name = "ad-dm"
-version = "4.0.6"
+version = "4.0.7"
 edition = "2021"
 
 [dependencies]
@@ -42,7 +42,6 @@ windows = { version = "0.58", features = [
     "Win32_System_SystemServices",
     "Win32_UI_Shell",
 ] }
-notify-rust = { version = "4.19", default-features = false }
 tray-icon = { version = "0.19", default-features = false }
 raw-window-handle = "0.6"
 windows-sys = { version = "0.59", features = [

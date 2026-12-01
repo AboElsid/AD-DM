@@ -56,6 +56,8 @@ pub struct AppSettings {
     pub speed_limit_enabled: bool,
     #[serde(default)]
     pub download_notifications: bool,
+    #[serde(default = "enabled_by_default")]
+    pub download_completion_popup: bool,
     #[serde(default)]
     pub after_completion: CompletionAction,
     #[serde(default)]
@@ -78,7 +80,7 @@ pub struct AppSettings {
     pub category_names: [String; 6],
     pub audio_bitrate: String,
     pub clipboard_monitor: bool,
-    #[serde(default = "confirm_browser_downloads_default")]
+    #[serde(default = "enabled_by_default")]
     pub confirm_browser_downloads: bool,
     #[serde(default)]
     pub ext_banner_dismissed: bool,
@@ -99,7 +101,8 @@ impl Default for AppSettings {
             max_concurrent: default_max_concurrent(),
             speed_limit_kib: 0,
             speed_limit_enabled: speed_limit_enabled_default(),
-            download_notifications: false,
+            download_notifications: true,
+            download_completion_popup: true,
             after_completion: CompletionAction::None,
             schedule: crate::scheduler::QueueSchedule::default(),
             proxy: Default::default(),
@@ -112,13 +115,13 @@ impl Default for AppSettings {
             category_names: crate::categories::default_category_names(),
             audio_bitrate: "192K".to_string(),
             clipboard_monitor: false,
-            confirm_browser_downloads: confirm_browser_downloads_default(),
+            confirm_browser_downloads: enabled_by_default(),
             ext_banner_dismissed: false,
         }
     }
 }
 
-fn confirm_browser_downloads_default() -> bool {
+fn enabled_by_default() -> bool {
     true
 }
 

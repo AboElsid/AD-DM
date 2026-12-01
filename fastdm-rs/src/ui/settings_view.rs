@@ -318,10 +318,19 @@ fn render_settings_lane(
                     row(
                         ui,
                         p,
-                        &tr(lang, "Windows notifications", "إشعارات ويندوز"),
-                        &tr(lang, "Notify me when a download finishes or needs attention.", "أعلمني عند اكتمال التحميل أو عند الحاجة إلى مراجعته."),
+                        &tr(lang, "AD-DM notifications", "إشعارات AD-DM"),
+                        &tr(lang, "Show short notifications inside the app.", "اعرض إشعارات مختصرة داخل التطبيق."),
                         false,
                         |ui| changed |= toggle(ui, p, &mut settings.download_notifications),
+                    );
+
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Download completion window", "نافذة اكتمال التنزيل"),
+                        &tr(lang, "Show the completed file with options to open it or its folder.", "اعرض الملف المكتمل مع خيارات لفتحه أو فتح مجلد الحفظ."),
+                        false,
+                        |ui| changed |= toggle(ui, p, &mut settings.download_completion_popup),
                     );
 
                     row(

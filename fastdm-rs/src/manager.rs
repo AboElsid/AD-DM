@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -21,6 +21,7 @@ use crate::file_integrity::HashMatch;
 use crate::link_refresh::{self, RefreshWork};
 use crate::models::{AppSettings, DownloadPriority, DownloadRequest, DownloadTask, StateResponse};
 use crate::scheduler::{QueueScheduler, SCHEDULE_WAIT};
+use crate::notifications::DownloadNotice;
 
 pub(crate) fn app_config_dir() -> PathBuf {
     if let Some(path) = std::env::var_os("AD_DM_DATA_DIR").filter(|value| !value.is_empty()) {
@@ -51,6 +52,7 @@ pub struct DownloadManager {
     updating_app: AtomicBool,
     pending_url: Mutex<String>,
     show_window: AtomicBool,
+    download_notices: Mutex<VecDeque<DownloadNotice>>,
     tasks: Mutex<Vec<DownloadTask>>,
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pause_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -89,6 +91,7 @@ impl DownloadManager {
             settings: Mutex::new(loaded_settings),
             pending_url: Mutex::new(String::new()),
             show_window: AtomicBool::new(false),
+            download_notices: Mutex::new(VecDeque::new()),
             tasks: Mutex::new(loaded_tasks),
             cancels: Mutex::new(HashMap::new()),
             pause_flags: Mutex::new(HashMap::new()),
@@ -178,6 +181,10 @@ impl DownloadManager {
         self.request_window();
     }
 
+    pub(crate) fn take_download_notices(&self) -> VecDeque<DownloadNotice> {
+        std::mem::take(&mut *self.download_notices.lock().unwrap())
+    }
+
     pub fn get_download_dir(&self) -> String {
         self.settings.lock().unwrap().download_dir.clone()
     }
@@ -195,8 +202,7 @@ impl DownloadManager {
 
     pub fn update_task<F: FnOnce(&mut DownloadTask)>(&self, id: &str, f: F) {
         let mut state_changed = false;
-        #[cfg(windows)]
-        let mut notification = None;
+        let mut terminal_task = None;
         {
             let mut tasks = self.tasks.lock().unwrap();
             if let Some(t) = tasks.iter_mut().find(|t| t.id == id) {
@@ -217,15 +223,8 @@ impl DownloadManager {
                     }
                     #[cfg(windows)]
                     self.completion.lock().unwrap().record_transition(t, &prev);
-                    #[cfg(windows)]
-                    if prev == "running" && match t.state.as_str() {
-                        "done" => true,
-                        "error" => t.status != "Cancelled",
-                        "expired" => true,
-                        "paused" => !t.status.starts_with("Paused"),
-                        _ => false,
-                    } {
-                        notification = Some(t.clone());
+                    if prev == "running" {
+                        terminal_task = Some(t.clone());
                     }
                     if t.state != "running" {
                         t.speed_bytes_per_sec = None;
@@ -238,11 +237,23 @@ impl DownloadManager {
         if state_changed {
             self.persist_tasks();
         }
-        #[cfg(windows)]
-        if let Some(task) = notification {
+        let notice = terminal_task.and_then(|task| {
             let settings = self.settings.lock().unwrap();
-            if settings.download_notifications {
-                crate::notifications::show(&task, settings.language);
+            DownloadNotice::for_transition(
+                &task, "running", settings.download_completion_popup, settings.download_notifications,
+            )
+        });
+        if let Some(notice) = notice {
+            let raise_window = notice.popup;
+            let mut inbox = self.download_notices.lock().unwrap();
+            if inbox.len() >= crate::notifications::NOTICE_LIMIT {
+                let index = inbox.iter().position(|queued| !queued.popup).unwrap_or(0);
+                inbox.remove(index);
+            }
+            inbox.push_back(notice);
+            drop(inbox);
+            if raise_window {
+                self.request_window();
             }
         }
     }
@@ -934,6 +945,12 @@ mod tests {
             }
         }).await.unwrap();
         assert_eq!(std::fs::read(chosen.join("start.bin")).unwrap(), b"test file");
+        let notices = manager.take_download_notices();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].id, ids[2]);
+        assert!(notices[0].popup);
+        assert_eq!(notices[0].file, Some(chosen.join("start.bin")));
+        assert!(manager.take_download_notices().is_empty());
         assert!(!folder.join("later.bin").exists());
         assert!(!folder.join("cancel.bin").exists());
         assert!(manager.pending_captured_download().is_none());

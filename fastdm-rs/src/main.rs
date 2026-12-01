@@ -13,7 +13,6 @@ mod models;
 mod network_settings;
 mod link_refresh;
 mod link_import;
-#[cfg(windows)]
 mod notifications;
 mod server;
 mod scheduler;

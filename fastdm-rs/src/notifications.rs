@@ -1,41 +1,89 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use notify_rust::Notification;
+use crate::models::DownloadTask;
 
-use crate::models::{AppLanguage, DownloadTask};
-use crate::ui::arabic::tr;
+pub(crate) const NOTICE_LIMIT: usize = 16;
 
-pub fn show(task: &DownloadTask, lang: AppLanguage) {
-    let summary = if task.state == "done" {
-        tr(lang, "AD-DM download complete", "اكتمل التحميل في AD-DM")
-    } else {
-        tr(
-            lang,
-            "AD-DM download needs attention",
-            "تحميل في AD-DM يحتاج إلى المراجعة",
-        )
-    };
-    let title = tr(lang, &task.title, &task.title);
-    let folder = Path::new(&task.file_path)
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new(&task.save_dir))
-        .to_owned();
-    let _ = std::thread::Builder::new()
-        .name("download-toast".into())
-        .spawn(move || {
-            let result = Notification::new()
-                .summary(&summary)
-                .body(&title)
-                .action("folder", &tr(lang, "Open folder", "فتح المجلد"))
-                .show();
-            match result {
-                Ok(handle) => handle.wait_for_action(|action| {
-                    if matches!(action, "folder" | "default") {
-                        let _ = crate::completion::open_folder(&folder);
-                    }
-                }),
-                Err(error) => eprintln!("Could not show Windows notification: {error}"),
-            }
-        });
+pub(crate) struct DownloadNotice {
+    pub id: String,
+    pub title: String,
+    pub file: Option<PathBuf>,
+    pub completed: bool,
+    pub popup: bool,
+}
+
+impl DownloadNotice {
+    pub(crate) fn for_transition(
+        task: &DownloadTask,
+        previous: &str,
+        show_popup: bool,
+        show_toast: bool,
+    ) -> Option<Self> {
+        if previous != "running" {
+            return None;
+        }
+        let completed = match task.state.as_str() {
+            "done" => true,
+            "error" if task.status != "Cancelled" => false,
+            "expired" => false,
+            "paused" if !task.status.starts_with("Paused") => false,
+            _ => return None,
+        };
+        let file =
+            (completed && !task.file_path.is_empty()).then(|| PathBuf::from(&task.file_path));
+        let popup = show_popup && file.is_some();
+        if !popup && !show_toast {
+            return None;
+        }
+        let title = file
+            .as_deref()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .unwrap_or(&task.title)
+            .to_owned();
+        Some(Self {
+            id: task.id.clone(),
+            title,
+            file,
+            completed,
+            popup,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sends_one_notice_per_eligible_transition() {
+        let mut task: DownloadTask = serde_json::from_value(serde_json::json!({
+            "id": "fixture", "url": "https://example.test/file", "title": "Page title",
+            "badge": "DIRECT RUST", "state": "done", "status": "Completed", "progress": 1.0,
+            "save_dir": "Downloads", "file_path": "Downloads/file.zip"
+        }))
+        .unwrap();
+        let notice = DownloadNotice::for_transition(&task, "running", true, false).unwrap();
+        assert!(notice.popup);
+        assert_eq!(notice.title, "file.zip");
+        assert!(DownloadNotice::for_transition(&task, "done", true, true).is_none());
+        assert!(DownloadNotice::for_transition(&task, "running", false, false).is_none());
+        assert!(
+            !DownloadNotice::for_transition(&task, "running", false, true)
+                .unwrap()
+                .popup
+        );
+        task.state = "error".into();
+        task.status = "Cancelled".into();
+        assert!(DownloadNotice::for_transition(&task, "running", true, true).is_none());
+        task.status = "Connection lost".into();
+        assert!(
+            !DownloadNotice::for_transition(&task, "running", true, true)
+                .unwrap()
+                .completed
+        );
+        task.state = "paused".into();
+        task.status = "Paused — click Resume anytime".into();
+        assert!(DownloadNotice::for_transition(&task, "running", true, true).is_none());
+    }
 }
