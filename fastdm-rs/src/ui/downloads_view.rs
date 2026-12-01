@@ -58,6 +58,8 @@ pub struct QueueView {
     query: String,
     selected: HashSet<String>,
     detail: Option<String>,
+    task_menu: Option<(String, egui::Pos2)>,
+    pub(super) actions_blocked: bool,
     grabber: grabber::SiteGrabber,
     import_requested: bool,
 }
@@ -70,6 +72,7 @@ impl QueueView {
     pub(super) fn show_added(&mut self, id: Option<String>) {
         self.show_all();
         self.selected.clear();
+        self.task_menu = None;
         self.detail = id;
     }
 
@@ -113,7 +116,7 @@ pub fn render_downloads_view(
             &tr(lang, "+ New download", "+ تحميل جديد"),
             Vec2::new(148.0, 36.0),
         )
-        .on_hover_text(tr(lang, "New download (Ctrl+N)", "تحميل جديد (Ctrl+N)"))
+        .on_hover_text(tr(lang, "New download (Ctrl+N)", "تنزيل جديد"))
         .clicked();
         let search = ui.add(
             egui::TextEdit::singleline(&mut view.query)
@@ -296,16 +299,13 @@ pub fn render_downloads_view(
         .iter()
         .any(|task| Some(&task.id) == view.detail.as_ref())
     {
-        view.detail = visible
-            .iter()
-            .find(|task| task.state == "running")
-            .or_else(|| visible.first())
-            .map(|task| task.id.clone());
+        view.detail = None;
     }
     if visible.is_empty() {
+        view.task_menu = None;
         render_empty(&mut list_ui, p, lang, tasks.is_empty());
     } else {
-        render_list(&mut list_ui, p, lang, &visible, view, manager);
+        render_list(&mut list_ui, p, lang, &visible, view, manager, rt);
     }
 
     let inspector_inner = inspector.shrink(16.0);

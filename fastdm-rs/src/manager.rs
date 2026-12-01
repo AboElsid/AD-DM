@@ -35,6 +35,14 @@ fn settings_path() -> PathBuf {
     app_config_dir().join("settings.json")
 }
 
+const AWAITING_CONFIRMATION: &str = "awaiting_confirmation";
+
+pub(crate) enum CapturedDownloadDecision {
+    Start,
+    Later,
+    Cancel,
+}
+
 pub struct DownloadManager {
     settings: Mutex<AppSettings>,
     store: Mutex<QueueStore>,
@@ -61,7 +69,11 @@ impl DownloadManager {
             .and_then(|s| serde_json::from_str::<AppSettings>(&s).ok())
             .unwrap_or_default();
 
-        let (store, mut loaded_tasks) = QueueStore::open(&app_config_dir(), loaded_settings.history_limit)?;
+        Self::open(&app_config_dir(), loaded_settings)
+    }
+
+    fn open(config_dir: &std::path::Path, loaded_settings: AppSettings) -> anyhow::Result<Self> {
+        let (store, mut loaded_tasks) = QueueStore::open(config_dir, loaded_settings.history_limit)?;
         for task in &mut loaded_tasks {
             if task.state == "running" {
                 task.state = "queued".into();
@@ -143,7 +155,7 @@ impl DownloadManager {
         let saved = self.tasks.lock().unwrap();
         let mut tasks: Vec<_> = saved.iter().filter(|task| task.state == "queued").cloned().collect();
         tasks.sort_by_key(|task| task.priority);
-        tasks.extend(saved.iter().rev().filter(|task| task.state != "queued").cloned());
+        tasks.extend(saved.iter().rev().filter(|task| task.state != "queued" && task.state != AWAITING_CONFIRMATION).cloned());
         StateResponse {
             download_dir: dir,
             pending_url: pending,
@@ -479,7 +491,12 @@ impl DownloadManager {
         response: reqwest::Response,
     ) -> std::io::Result<String> {
         let settings = self.get_settings();
-        let task = self.make_task(request, &settings);
+        let mut task = self.make_task(request, &settings);
+        if settings.confirm_browser_downloads {
+            task.state = AWAITING_CONFIRMATION.into();
+            task.status = "Awaiting confirmation".into();
+            task.resume_total = response.content_length();
+        }
         let directory = std::path::Path::new(&task.save_dir);
         tokio::fs::create_dir_all(directory).await?;
         let probe = directory.join(format!(".{}.addm-check", task.id));
@@ -494,6 +511,9 @@ impl DownloadManager {
                 return Err(std::io::ErrorKind::WouldBlock.into());
             }
             let mut tasks = self.tasks.lock().unwrap();
+            if tasks.iter().filter(|task| task.state == AWAITING_CONFIRMATION).count() >= 8 {
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
             tasks.push(task);
             let saved = self.store.lock().unwrap().save(&tasks, settings.history_limit);
             if let Err(error) = saved {
@@ -504,8 +524,61 @@ impl DownloadManager {
             #[cfg(windows)]
             { self.completion.lock().unwrap().pending = None; }
         }
+        if settings.confirm_browser_downloads {
+            self.request_window();
+        }
         self.dispatch();
         Ok(id)
+    }
+
+    pub(crate) fn pending_captured_download(&self) -> Option<DownloadTask> {
+        self.tasks.lock().unwrap().iter()
+            .find(|task| task.state == AWAITING_CONFIRMATION).cloned()
+    }
+
+    pub(crate) fn resolve_captured_download(
+        self: &Arc<Self>,
+        id: &str,
+        directory: &std::path::Path,
+        decision: CapturedDownloadDecision,
+    ) -> anyhow::Result<bool> {
+        let start = matches!(decision, CapturedDownloadDecision::Start);
+        let cancel = matches!(decision, CapturedDownloadDecision::Cancel);
+        let history_limit = self.get_settings().history_limit;
+        let dispatch = self.dispatch_lock.lock().unwrap();
+        {
+            let mut tasks = self.tasks.lock().unwrap();
+            let Some(index) = tasks.iter().position(|task| task.id == id && task.state == AWAITING_CONFIRMATION) else {
+                return Ok(false);
+            };
+            let original = tasks[index].clone();
+            if cancel {
+                tasks.remove(index);
+            } else {
+                let task = &mut tasks[index];
+                task.save_dir = directory.to_string_lossy().into_owned();
+                task.state = if start { "queued" } else { "paused" }.into();
+                task.status = if start { "Queued" } else { "Paused" }.into();
+            }
+            if let Err(error) = self.store.lock().unwrap().save(&tasks, history_limit) {
+                if cancel {
+                    tasks.insert(index, original);
+                } else {
+                    tasks[index] = original;
+                }
+                return Err(error);
+            }
+        }
+        if !start {
+            self.take_captured_response(id);
+        }
+        #[cfg(windows)]
+        { self.completion.lock().unwrap().pending = None; }
+        drop(dispatch);
+        if start {
+            self.dispatch();
+        }
+        Ok(true)
     }
 
     pub fn take_captured_response(&self, id: &str) -> Option<reqwest::Response> {
@@ -800,5 +873,72 @@ impl DownloadManager {
             }
             mgr.dispatch();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn captured_files_wait_for_a_choice_and_are_downloaded_only_on_start() {
+        let folder = std::env::temp_dir().join(format!("addm-confirmation-{}", Uuid::new_v4()));
+        let settings = AppSettings {
+            download_dir: folder.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let server = tokio::spawn(async {
+            axum::serve(listener, axum::Router::new().route("/file", axum::routing::get(|| async { "test file" })))
+                .await.unwrap();
+        });
+        let manager = Arc::new(DownloadManager::open(&folder, settings.clone()).unwrap());
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut ids = Vec::new();
+        for name in ["later.bin", "cancel.bin", "start.bin"] {
+            let request = DownloadRequest {
+                url: url.clone(),
+                title: name.into(),
+                filename_hint: Some(name.into()),
+                mode: "Direct File (8x)".into(),
+                ..Default::default()
+            };
+            let response = client.get(&url).send().await.unwrap();
+            ids.push(manager.enqueue_captured_download(request, response).await.unwrap());
+        }
+        assert!(manager.queue_state().tasks.is_empty());
+        assert!(manager.take_window_request());
+        let pending = manager.pending_captured_download().unwrap();
+        assert_eq!(pending.id, ids[0]);
+        assert_eq!(pending.resume_total, Some(9));
+
+        manager.resolve_captured_download(&ids[0], &folder, CapturedDownloadDecision::Later).unwrap();
+        manager.resolve_captured_download(&ids[1], &folder, CapturedDownloadDecision::Cancel).unwrap();
+        assert!(manager.queue_state().tasks.iter().any(|task| task.id == ids[0] && task.state == "paused"));
+        assert_eq!(manager.pending_captured_download().unwrap().id, ids[2]);
+
+        // Reopening the queue keeps an unanswered prompt, even though its live response is gone.
+        drop(manager);
+        let manager = Arc::new(DownloadManager::open(&folder, settings).unwrap());
+        assert_eq!(manager.pending_captured_download().unwrap().id, ids[2]);
+        let chosen = folder.join("chosen");
+        std::fs::create_dir(&chosen).unwrap();
+        manager.resolve_captured_download(&ids[2], &chosen, CapturedDownloadDecision::Start).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            loop {
+                if manager.queue_state().tasks.iter().any(|task| task.id == ids[2] && task.state == "done") {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        }).await.unwrap();
+        assert_eq!(std::fs::read(chosen.join("start.bin")).unwrap(), b"test file");
+        assert!(!folder.join("later.bin").exists());
+        assert!(!folder.join("cancel.bin").exists());
+        assert!(manager.pending_captured_download().is_none());
+        drop(manager);
+        server.abort();
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

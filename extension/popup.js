@@ -1,12 +1,21 @@
+const message = (name) => chrome.i18n.getMessage(name);
+const locale = chrome.i18n.getUILanguage().startsWith("ar") ? "ar" : "en";
+document.documentElement.lang = locale;
+document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
+document.title = message("appName");
+for (const label of document.querySelectorAll("[data-message]")) {
+  label.textContent = message(label.dataset.message);
+}
+
 const statusEl = document.getElementById("status");
 const statusText = document.getElementById("status-text");
 
 chrome.runtime.sendMessage({ type: "FASTDM_PING" }, (res) => {
   if (res?.ok) {
-    statusText.textContent = "Connected to AD-DM App";
+    statusText.textContent = message("appConnected");
     statusEl.className = "ok";
   } else {
-    statusText.textContent = "App not running — open run.bat";
+    statusText.textContent = message("appDisconnected");
     statusEl.className = "err";
   }
 });
@@ -29,10 +38,10 @@ async function sendCurrentTab(mode) {
     },
     (res) => {
       if (res?.ok) {
-        statusText.textContent = "Added to AD-DM Queue";
+        statusText.textContent = message("queued");
         statusEl.className = "ok";
       } else {
-        statusText.textContent = res?.error || "Failed — open run.bat";
+        statusText.textContent = message("downloadFailed");
         statusEl.className = "err";
       }
     }
@@ -42,11 +51,7 @@ async function sendCurrentTab(mode) {
 document.getElementById("dl-video").addEventListener("click", () => sendCurrentTab("Auto / Video (MP4)"));
 document.getElementById("dl-mp3").addEventListener("click", () => sendCurrentTab("Audio (MP3)"));
 
-const message = (name) => chrome.i18n.getMessage(name);
-
 const capture = document.getElementById("capture-downloads");
-const captureSetting = document.getElementById("capture-setting");
-captureSetting.dir = chrome.i18n.getUILanguage().startsWith("ar") ? "rtl" : "ltr";
 document.getElementById("capture-label").textContent = message("captureDownloads");
 chrome.storage.local.get({ captureDownloads: true }).then(({ captureDownloads }) => {
   capture.checked = captureDownloads;
@@ -63,9 +68,6 @@ async function listTabStreams() {
   const section = document.getElementById("detected");
   const list = document.getElementById("streams");
   const empty = document.getElementById("streams-empty");
-  const locale = chrome.i18n.getUILanguage();
-  section.lang = locale;
-  section.dir = locale.startsWith("ar") ? "rtl" : "ltr";
   document.getElementById("detected-title").textContent = message("streamHeading");
   empty.textContent = message("streamsEmpty");
   section.hidden = false;
@@ -79,10 +81,9 @@ async function listTabStreams() {
       const button = document.createElement("button");
       const kind = document.createElement("span");
       const meta = document.createElement("small");
-      kind.textContent = ["HLS", "DASH"].includes(stream.kind) ? stream.kind
-        : message(stream.kind === "AUDIO" ? "streamAudio" : "streamVideo");
+      kind.textContent = message({ HLS: "streamHls", DASH: "streamDash", AUDIO: "streamAudio" }[stream.kind] || "streamVideo");
       meta.textContent = [
-        stream.height ? `${stream.height}p` : message("streamUnknownQuality"),
+        stream.height ? (locale === "ar" ? `${new Intl.NumberFormat(locale).format(stream.height)} بكسل` : `${stream.height}p`) : message("streamUnknownQuality"),
         stream.size ? formatStreamSize(stream.size, locale) : message("streamUnknownSize"),
       ].join(" · ");
       button.append(kind, meta);

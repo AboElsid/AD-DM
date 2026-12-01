@@ -232,7 +232,6 @@ fn render_hero(
     let glow_l = p.card;
     let glow_r = p.card;
     ui.painter().set(bg_idx, gradient_shape(rect, 10.0, glow_l, glow_r));
-    ui.painter().rect_stroke(rect, 10.0, Stroke::new(1.0_f32, p.card_border));
     open_composer
 }
 
@@ -275,7 +274,6 @@ fn pill(ui: &mut egui::Ui, p: Palette, label: &str, count: usize, selected: bool
         gradient_rect(painter, rect, 6.0, p.accent, p.accent2);
     } else {
         painter.rect_filled(rect, 6.0, if hovered { p.card_hover } else { p.card });
-        painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, p.card_border));
     }
     painter.text(
         egui::pos2(rect.left() + 16.0, rect.center().y),

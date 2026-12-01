@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{Request, State},
+    extract::{Path, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
-    response::IntoResponse,
+    response::{Html, IntoResponse},
     routing::{get, post},
     Json, Router,
 };
@@ -33,11 +33,14 @@ pub fn build_router(manager: Arc<DownloadManager>) -> Router {
 
     Router::new()
         .route("/ping", get(ping))
+        .route("/extension-setup/{browser}", get(extension_setup))
         .route("/api/ext-hello", post(ext_hello))
         .route("/api/state", get(get_state))
         .route("/download", post(enqueue_download))
+        .route("/api/media-resolutions", post(media_resolutions))
         .route("/api/browser-download", post(enqueue_browser_download))
-        .route("/api/download-handoff", post(accept_download_handoff))
+        .route("/api/download-handoff", post(|| async { StatusCode::GONE }))
+        .route("/api/direct-download-link", post(accept_direct_download_link))
         .route("/api/batch", post(enqueue_batch))
         .route("/api/refresh/pending", post(pending_refreshes))
         .route("/api/refresh/complete", post(complete_refresh))
@@ -51,6 +54,31 @@ pub fn build_router(manager: Arc<DownloadManager>) -> Router {
         .with_state(manager)
 }
 
+async fn extension_setup(Path(browser): Path<String>) -> impl IntoResponse {
+    let extensions_url = match browser.as_str() {
+        "chrome" => "chrome://extensions/",
+        "edge" => "edge://extensions/",
+        "brave" => "brave://extensions/",
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let folder = tokio::task::spawn_blocking(crate::extension_detect::resolve_extension_dir)
+        .await.ok().flatten();
+    let folder = folder.as_ref().and_then(|path| path.to_str()).unwrap_or_default();
+    let escaped_folder = folder.replace('&', "&amp;").replace('<', "&lt;")
+        .replace('>', "&gt;").replace('"', "&quot;");
+    let html = include_str!("extension_setup.html")
+        .replace("{{EXTENSIONS_URL}}", extensions_url)
+        .replace("{{EXTENSION_FOLDER}}", &escaped_folder);
+    (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        Html(html),
+    ).into_response()
+}
+
 fn is_extension(origin: &HeaderValue) -> bool {
     origin.to_str().is_ok_and(|value| value.starts_with("chrome-extension://"))
 }
@@ -59,6 +87,42 @@ fn extension_origin(headers: &HeaderMap) -> Option<&str> {
     let origin = headers.get(header::ORIGIN)?.to_str().ok()?;
     let id = origin.strip_prefix("chrome-extension://")?;
     (id.len() == 32 && id.bytes().all(|byte| (b'a'..=b'p').contains(&byte))).then_some(origin)
+}
+
+#[derive(Deserialize)]
+struct MediaResolutionRequest {
+    url: String,
+    referer: Option<String>,
+}
+
+fn media_probe_url(value: &str) -> Option<reqwest::Url> {
+    if value.len() > 4096 {
+        return None;
+    }
+    let url = reqwest::Url::parse(value).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let host = url.domain()?.trim_end_matches('.');
+    (host.contains('.') && !host.ends_with(".localhost") && !host.ends_with(".local")).then_some(url)
+}
+
+async fn media_resolutions(
+    State(manager): State<Arc<DownloadManager>>,
+    headers: HeaderMap,
+    Json(request): Json<MediaResolutionRequest>,
+) -> impl IntoResponse {
+    if extension_origin(&headers).is_none() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(url) = media_probe_url(&request.url) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let referer = request.referer.as_deref().and_then(media_probe_url);
+    match crate::engines::media::available_resolutions(&manager, url, referer).await {
+        Some(resolutions) => Json(json!({ "resolutions": resolutions })).into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 
 async fn pending_refreshes(
@@ -92,16 +156,16 @@ async fn complete_refresh(
     }
 }
 
-async fn accept_download_handoff(
+async fn accept_direct_download_link(
     State(manager): State<Arc<DownloadManager>>,
     headers: HeaderMap,
-    Json(download): Json<super::download_handoff::DownloadHandoff>,
+    Json(link): Json<super::download_handoff::DirectDownloadLink>,
 ) -> impl IntoResponse {
     let Some(origin) = extension_origin(&headers) else {
         return StatusCode::FORBIDDEN.into_response();
     };
-    match download.accept(manager, origin).await {
-        Ok(id) => Json(json!({ "status": "queued", "id": id })).into_response(),
+    match link.accept(manager, origin).await {
+        Ok(id) => Json(json!({ "status": "accepted", "id": id })).into_response(),
         Err(status) => status.into_response(),
     }
 }

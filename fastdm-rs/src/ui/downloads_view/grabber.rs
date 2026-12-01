@@ -176,7 +176,7 @@ impl SiteGrabber {
                     .hint_text(tr(
                         lang,
                         "Extensions, e.g. pdf, zip",
-                        "الامتدادات، مثل pdf وzip",
+                        "امتدادات الملفات، مثل ملفات المستندات والأرشيف",
                     )),
             );
             ui.add(
@@ -314,7 +314,7 @@ fn error_text(lang: AppLanguage, error: ScanError) -> String {
         ScanError::InvalidUrl => tr(
             lang,
             "Enter a valid HTTP or HTTPS URL.",
-            "أدخل رابط HTTP أو HTTPS صالحاً.",
+            "أدخل رابط ويب صالحًا.",
         ),
         ScanError::NetworkSettings => tr(
             lang,

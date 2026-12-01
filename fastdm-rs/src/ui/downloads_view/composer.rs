@@ -37,6 +37,10 @@ impl ComposerState {
         }
     }
 
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn open(&mut self, quality: String) {
         if !self.open && self.input.is_empty() {
             self.quality = quality;
@@ -160,7 +164,7 @@ impl ComposerState {
                             tr(
                                 lang,
                                 "Enter a valid HTTP(S) link or batch.",
-                                "أدخل رابط HTTP أو HTTPS صالحًا أو دفعة روابط.",
+                                "أدخل رابط ويب صالحًا أو مجموعة روابط.",
                             ),
                         );
                     }
@@ -202,7 +206,7 @@ impl ComposerState {
             &mut self.mode,
             &[
                 (VIDEO, tr(lang, "Video / Auto", "فيديو / تلقائي")),
-                (AUDIO, tr(lang, "MP3 audio", "صوت MP3")),
+                (AUDIO, tr(lang, "MP3 audio", "صوت بصيغة إم بي ٣")),
                 (DIRECT, tr(lang, "Direct file", "ملف مباشر")),
             ],
         );

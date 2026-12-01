@@ -17,6 +17,111 @@ pub const MEDIA_UNSUPPORTED: &str = "No downloadable media found; try a video or
 pub const MEDIA_SIGN_IN: &str = "This media needs a signed-in browser session";
 pub const MEDIA_DRM: &str = "This media uses DRM protection";
 
+fn configure_media_proxy(cmd: &mut Command, proxy: ProxyRoute) -> Option<String> {
+    match proxy {
+        ProxyRoute::System => None,
+        ProxyRoute::Direct => {
+            cmd.args(["--proxy", ""]);
+            None
+        }
+        ProxyRoute::Manual(url) => {
+            cmd.args(["--config-locations", "-"]).stdin(Stdio::piped());
+            Some(network_settings::ytdlp_proxy_input(&url))
+        }
+    }
+}
+
+pub(crate) async fn available_resolutions(
+    manager: &DownloadManager,
+    url: reqwest::Url,
+    referer: Option<reqwest::Url>,
+) -> Option<Vec<(u32, u32)>> {
+    static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    let _permit = PROBES.try_acquire().ok()?;
+    let settings = manager.get_settings();
+    let route = settings.proxy.route().ok()?;
+    let user_agent = network_settings::user_agent(&settings.custom_user_agent).ok()?;
+    let (ytdlp, runtime) = tokio::task::spawn_blocking({
+        let url = url.clone();
+        move || {
+            #[cfg(windows)]
+            let runtime = crate::config::media_javascript_runtime(url.as_str());
+            #[cfg(not(windows))]
+            let runtime: Option<String> = { let _ = url; None };
+            (ytdlp_path(), runtime)
+        }
+    }).await.ok()?;
+    let mut cmd = Command::new(ytdlp);
+    cmd.kill_on_drop(true).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+
+    let proxy_input = configure_media_proxy(&mut cmd, route);
+    cmd.args(["--no-playlist", "--skip-download", "--dump-single-json", "--no-warnings",
+        "--socket-timeout", "8", "--extractor-retries", "0", "--user-agent", user_agent]);
+    if let Some(runtime) = runtime {
+        cmd.args(["--js-runtimes", &runtime]);
+    }
+    if let Some(browser) = settings.cookies_from_browser.yt_dlp_name() {
+        cmd.args(["--no-cookies", "--cookies-from-browser", browser]);
+    } else {
+        cmd.arg("--no-cookies-from-browser");
+    }
+    if let Some(referer) = &referer {
+        cmd.args(["--referer", referer.as_str()]);
+    }
+    cmd.arg("--").arg(url.as_str());
+
+    let mut child = cmd.spawn().ok()?;
+    #[cfg(windows)]
+    let _process_tree = super::windows_job::kill_tree_on_drop(&child).ok();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(24), async {
+        if let Some(proxy_input) = proxy_input {
+            let mut stdin = child.stdin.take()?;
+            stdin.write_all(proxy_input.as_bytes()).await.ok()?;
+        }
+        child.wait_with_output().await.ok()
+    }).await.ok()??;
+    if !output.status.success() {
+        return None;
+    }
+    let info: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let mut resolutions = std::collections::BTreeSet::new();
+    for format in info.get("formats")?.as_array()? {
+        if format["vcodec"].as_str() == Some("none") || format["has_drm"].as_bool() == Some(true) {
+            continue;
+        }
+        let (Some(width), Some(height)) = (format["width"].as_u64(), format["height"].as_u64()) else {
+            continue;
+        };
+        if (1..=16384).contains(&width) && (1..=16384).contains(&height) {
+            resolutions.insert((width as u32, height as u32));
+        }
+    }
+    Some(resolutions.into_iter().collect())
+}
+
+fn exact_format(quality: &str) -> Option<String> {
+    if let Some(tier) = quality.strip_prefix("Tier ").and_then(|value| value.strip_suffix('p')) {
+        let tier = tier.parse::<u32>().ok()?;
+        if !(1..=16384).contains(&tier) {
+            return None;
+        }
+        let landscape = format!("[height={tier}][width>={tier}]");
+        let portrait = format!("[width={tier}][height>{tier}]");
+        return Some(format!(
+            "bestvideo{landscape}+bestaudio/bestvideo{portrait}+bestaudio/best{landscape}/best{portrait}/bestvideo{landscape}/bestvideo{portrait}"
+        ));
+    }
+    let (width, height) = quality.strip_prefix("Exact ")?.split_once('x')?;
+    let (width, height) = (width.parse::<u32>().ok()?, height.parse::<u32>().ok()?);
+    if !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
+        return None;
+    }
+    let filter = format!("[width={width}][height={height}]");
+    Some(format!("bestvideo{filter}+bestaudio/best{filter}/bestvideo{filter}"))
+}
+
 pub async fn run_media(
     manager: Arc<DownloadManager>,
     task: DownloadTask,
@@ -81,17 +186,7 @@ pub async fn run_media(
         return;
     };
     let private_proxy = !settings.proxy.username.is_empty() && matches!(proxy, ProxyRoute::Manual(_));
-    let proxy_input = match proxy {
-        ProxyRoute::System => None,
-        ProxyRoute::Direct => {
-            cmd.args(["--proxy", ""]);
-            None
-        }
-        ProxyRoute::Manual(url) => {
-            cmd.args(["--config-locations", "-"]).stdin(Stdio::piped());
-            Some(network_settings::ytdlp_proxy_input(&url))
-        }
-    };
+    let proxy_input = configure_media_proxy(&mut cmd, proxy);
     let frags = if rate.is_some() {
         1
     } else {
@@ -151,7 +246,8 @@ pub async fn run_media(
     if is_audio {
         cmd.args(["-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", &bitrate]);
     } else {
-        let fmt = match task.quality.as_str() {
+        let exact = exact_format(&task.quality);
+        let fmt = exact.as_deref().unwrap_or(match task.quality.as_str() {
             "2160p (4K)" => "bestvideo[height<=2160]+bestaudio/best[height<=2160]/best",
             "1440p" => "bestvideo[height<=1440]+bestaudio/best[height<=1440]/best",
             "1080p" => "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
@@ -159,7 +255,7 @@ pub async fn run_media(
             "480p" => "bestvideo[height<=480]+bestaudio/best[height<=480]/best",
             "360p" => "bestvideo[height<=360]+bestaudio/best[height<=360]/best",
             _ => "bestvideo+bestaudio/best",
-        };
+        });
         cmd.args([
             "-f", fmt, "-S", "res,vcodec:h264,acodec:aac", "--merge-output-format", "mp4/mkv",
         ]);

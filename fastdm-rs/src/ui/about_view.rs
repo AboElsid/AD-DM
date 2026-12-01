@@ -21,7 +21,12 @@ pub(super) fn render_about_view(
     lang: AppLanguage,
     updates: impl FnOnce(&mut egui::Ui) -> bool,
 ) -> bool {
-    let width = ui.available_width().min(720.0);
+    let available = ui.available_width();
+    let width = if available >= 860.0 {
+        available.min(940.0)
+    } else {
+        available.min(720.0)
+    };
     ui.with_layout(Layout::top_down(Align::Center), |ui| {
         ui.allocate_ui_with_layout(egui::vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
             about_content(ui, p, lang, updates)
@@ -37,10 +42,38 @@ fn about_content(
     lang: AppLanguage,
     updates: impl FnOnce(&mut egui::Ui) -> bool,
 ) -> bool {
+    let width = ui.available_width();
+    if width >= 860.0 {
+        return ui
+            .with_layout(super::reading_order(lang).with_cross_align(Align::Min), |ui| {
+                let gap = 16.0;
+                let identity_width = 380.0;
+                let details_width = width - identity_width - gap - 2.0 * ui.spacing().item_spacing.x;
+                let restart = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(identity_width, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| about_card(ui, p, lang, updates),
+                    )
+                    .inner;
+                ui.add_space(gap);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(details_width, 0.0),
+                    Layout::top_down(Align::Min),
+                    |ui| detail_cards(ui, p, lang),
+                );
+                restart
+            })
+            .inner;
+    }
+
     let restart = about_card(ui, p, lang, updates);
-
     ui.add_space(6.0);
+    detail_cards(ui, p, lang);
+    restart
+}
 
+fn detail_cards(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
     card_frame(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
         super::reading_row(ui, lang, 22.0, false, |ui| {
@@ -55,15 +88,15 @@ fn about_content(
         for (en, ar) in [
             (
                 "Zero telemetry — no analytics, no tracking, and no accounts.",
-                "بدون أي تتبع — لا إعلانات، لا جمع بيانات، ولا حسابات مطلوبة.",
+                "بلا إعلانات أو تتبّع، ولا حاجة إلى حساب.",
             ),
             (
                 "Local-only bridge — the browser extension talks strictly to 127.0.0.1:47890.",
-                "اتصال محلي فقط — إضافة المتصفح تتواصل مع جهازك فقط على 127.0.0.1:47890.",
+                "تتصل إضافة المتصفح بالتطبيق على جهازك فقط.",
             ),
             (
                 "Open source — clean native Rust codebase with resumable downloads.",
-                "مفتوح المصدر — مبني بالكامل بلغة Rust مع حفظ واستكمال التحميلات.",
+                "مفتوح المصدر ويدعم استئناف التنزيلات.",
             ),
         ] {
             super::reading_row(ui, lang, 18.0, false, |ui| {
@@ -92,7 +125,7 @@ fn about_content(
             ui.add(
                 egui::Label::new(
                     RichText::new(
-                        "Rust  •  eframe / egui (GPU)  •  Tokio  •  Axum  •  yt-dlp  •  FFmpeg",
+                        tr(lang, "Rust • eframe / egui • Tokio • Axum • yt-dlp • FFmpeg", "رَست، إي فريم، إي غوي، توكيو، أكسوم، واي تي دي إل بي، إف إف إمبيغ"),
                     )
                     .size(13.0)
                     .color(p.muted),
@@ -101,7 +134,6 @@ fn about_content(
             );
         });
     });
-    restart
 }
 
 fn about_card<R>(
@@ -159,7 +191,7 @@ fn app_identity(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.label(RichText::new("AD-DM").size(24.0).strong().color(p.text));
             ui.label(
-                RichText::new("DR.AD  •  AD Studio")
+                RichText::new(tr(lang, "DR.AD • AD Studio", "دكتور إيه دي، إيه دي ستوديو"))
                     .size(14.0)
                     .strong()
                     .color(p.accent),
@@ -264,7 +296,7 @@ pub(super) fn render_updates(
                 }
             }
         }
-        ui.hyperlink_to(tr(lang, "GitHub releases", "الإصدارات على GitHub"), RELEASES);
+        ui.hyperlink_to(tr(lang, "GitHub releases", "الإصدارات على غيت هَب"), RELEASES);
     });
     if let (Status::Ready(_), Some(busy)) = (status, was_busy) {
         super::reading_row(ui, lang, 26.0, false, |ui| {
@@ -278,7 +310,7 @@ pub(super) fn render_updates(
                 tr(
                     lang,
                     "Could not start the installer. You can get the update from GitHub.",
-                    "تعذّر بدء التحديث. يمكنك تنزيل الإصدار من GitHub.",
+                    "تعذّر بدء التحديث. يمكنك تنزيل الإصدار من صفحة الإصدارات.",
                 )
             });
         });
@@ -314,7 +346,7 @@ mod tests {
                     });
                 },
             );
-            let find = |label| {
+            let find = |label: &str| {
                 output
                     .shapes
                     .iter()
@@ -337,6 +369,45 @@ mod tests {
         assert!(updates.x > identity.x && (updates.y - identity.y).abs() < 32.0);
         let (identity, updates) = positions(620.0, AppLanguage::Arabic);
         assert!(updates.y > identity.y + 50.0);
+    }
+
+    #[test]
+    fn about_cards_follow_reading_order_and_stack_in_narrow_windows() {
+        let p = crate::ui::theme::palette(crate::models::AppTheme::OledRed);
+        for lang in [AppLanguage::Arabic, AppLanguage::English] {
+            for width in [1080.0, 640.0] {
+                let ctx = egui::Context::default();
+                crate::ui::arabic::install_arabic_font(&ctx);
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 600.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            assert!(render_about_view(ui, p, lang, |_| true));
+                        });
+                    },
+                );
+                let find = |label: &str| {
+                    output.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos),
+                        _ => None,
+                    }).unwrap()
+                };
+                let identity = find("AD-DM");
+                let privacy = find(&tr(lang, "Privacy & Security", "الخصوصية والأمان"));
+                if width > 860.0 {
+                    assert!((identity.y - privacy.y).abs() < 20.0, "{identity:?}, {privacy:?}");
+                    assert_eq!(identity.x > privacy.x, lang == AppLanguage::Arabic);
+                } else {
+                    assert!(identity.y < privacy.y);
+                }
+            }
+        }
     }
 
     #[test]

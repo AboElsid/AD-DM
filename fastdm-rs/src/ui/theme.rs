@@ -107,7 +107,7 @@ pub fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
 
     visuals.widgets.noninteractive.bg_fill = p.card;
     visuals.widgets.noninteractive.weak_bg_fill = p.card;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.card_border);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::NONE;
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
     visuals.widgets.noninteractive.rounding = r;
 

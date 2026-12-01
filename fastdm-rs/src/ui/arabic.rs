@@ -161,6 +161,20 @@ pub fn tr(lang: AppLanguage, en: &str, ar: &str) -> String {
     }
 }
 
+pub fn browser_label(lang: AppLanguage, name: &str) -> String {
+    tr(lang, name, arabic_browser_name(name))
+}
+
+pub fn arabic_browser_name(name: &str) -> &'static str {
+    match name {
+        "Google Chrome" | "Chrome" => "غوغل كروم",
+        "Microsoft Edge" | "Edge" => "مايكروسوفت إيدج",
+        "Brave" => "بريف",
+        "Firefox" => "فايرفوكس",
+        _ => "المتصفح",
+    }
+}
+
 pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
     if lang == AppLanguage::English {
         return raw.to_string();
@@ -187,13 +201,13 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
         return tr(lang, raw, "تتطلب الوسائط تسجيل الدخول في المتصفح");
     }
     if raw == crate::engines::media::MEDIA_DRM {
-        return tr(lang, raw, "الوسائط محمية بإدارة الحقوق الرقمية (DRM)");
+        return tr(lang, raw, "الوسائط محمية بنظام إدارة الحقوق الرقمية");
     }
     if raw == crate::browser_session::MEDIA_COOKIES_FAILED {
         return tr(
             lang,
             raw,
-            "تعذّرت على yt-dlp قراءة ملفات تعريف الارتباط من المتصفح",
+            "تعذّر على أداة تنزيل الوسائط قراءة ملفات تعريف الارتباط من المتصفح",
         );
     }
     if raw == crate::network_settings::INVALID_NETWORK_SETTINGS {
@@ -228,7 +242,7 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
         return tr(lang, raw, "تغيّر الملف في المصدر؛ الجزء المحمّل محفوظ");
     }
     if low.starts_with("failed to launch yt-dlp") && low.contains("program not found") {
-        return shape_arabic("أداة تحميل الوسائط yt-dlp غير موجودة.");
+        return shape_arabic("أداة تنزيل الوسائط غير موجودة.");
     }
     if low.starts_with("source unavailable") {
         return shape_arabic("الرابط غير متاح؛ الجزء الذي تم تحميله محفوظ.");
@@ -261,7 +275,7 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
         return shape_arabic("جارٍ تجهيز ملف الوسائط…");
     }
     if low.contains("merging") {
-        return shape_arabic("جارٍ دمج الملف ومعالجته باستخدام FFmpeg…");
+        return shape_arabic("جارٍ دمج الملف ومعالجته…");
     }
     if low.starts_with("completed") {
         return shape_arabic("اكتمل التحميل وحُفظ الملف");
@@ -287,11 +301,23 @@ pub fn localize_status(lang: AppLanguage, raw: &str) -> String {
     raw.to_string()
 }
 
-pub fn localize_quality(lang: AppLanguage, q: &str) -> String {
-    if lang == AppLanguage::Arabic && q == "Best Available" {
-        return shape_arabic("أعلى جودة");
+pub fn localize_quality(lang: AppLanguage, quality: &str) -> String {
+    if lang != AppLanguage::Arabic {
+        return quality.to_owned();
     }
-    q.to_string()
+    if quality == "Best Available" {
+        return shape_arabic("أعلى جودة متاحة");
+    }
+    if let Some((width, height)) = quality.strip_prefix("Exact ").and_then(|size| size.split_once('x')) {
+        return shape_arabic(&format!("{} × {} بكسل", width, height));
+    }
+    let tier = quality.strip_prefix("Tier ").unwrap_or(quality);
+    if let Some((height, _)) = tier.split_once('p') {
+        if height.parse::<u32>().is_ok() {
+            return shape_arabic(&format!("{} بكسل", height));
+        }
+    }
+    quality.to_owned()
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@ pub mod about_view;
 #[cfg(windows)]
 mod completion_ui;
 mod extension_ui;
+mod captured_download_ui;
 mod history_view;
 mod link_import_ui;
 #[cfg(windows)]
@@ -45,6 +46,7 @@ pub struct AdDmApp {
     rt_handle: tokio::runtime::Handle,
     settings: AppSettings,
     composer: ComposerState,
+    captured_download: captured_download_ui::CapturedDownloadDialog,
     #[cfg(windows)]
     app_updater: crate::app_update::Updater,
     active_tab: NavTab,
@@ -96,6 +98,7 @@ impl AdDmApp {
             rt_handle,
             settings,
             composer,
+            captured_download: Default::default(),
             #[cfg(windows)]
             app_updater,
             active_tab: NavTab::All,
@@ -248,6 +251,9 @@ impl eframe::App for AdDmApp {
             }))
             .show(ctx, |ui| match self.active_tab {
                 NavTab::All => {
+                    self.queue_view.actions_blocked = self.composer.is_open()
+                        || self.show_ext_wizard
+                        || self.manager.pending_captured_download().is_some();
                     self.importer.status(ui, p, self.settings.language);
                     if render_downloads_view(
                         ui,
@@ -356,6 +362,13 @@ impl eframe::App for AdDmApp {
                 &mut self.show_ext_wizard,
                 &mut self.ext_copied_flash,
             );
+        }
+        {
+            let _guard = self.rt_handle.enter();
+            if let Some(id) = self.captured_download.show(ctx, p, self.settings.language, &self.manager) {
+                self.active_tab = NavTab::All;
+                self.queue_view.show_added(Some(id));
+            }
         }
         #[cfg(windows)]
         self.power_dialog

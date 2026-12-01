@@ -327,8 +327,8 @@ fn render_settings_lane(
                     row(
                         ui,
                         p,
-                        &tr(lang, "MP3 bitrate", "جودة صوت MP3"),
-                        &tr(lang, "Audio quality when saving as MP3.", "جودة الصوت عند التحميل بصيغة MP3."),
+                        &tr(lang, "MP3 bitrate", "جودة الصوت المضغوط"),
+                        &tr(lang, "Audio quality when saving as MP3.", "جودة الصوت عند تنزيله بصيغة إم بي ٣."),
                         !cfg!(windows),
                         |ui| {
                             ui.allocate_ui(Vec2::new(230.0, 36.0), |ui| {
@@ -382,8 +382,8 @@ fn render_settings_lane(
                         let state = updater.snapshot();
                         let hint = ytdlp_status(lang, &state);
                         let can_update = !state.status.busy();
-                        row(ui, p, &tr(lang, "yt-dlp", "أداة yt-dlp"), &hint, true, |ui| {
-                            if ghost_button(ui, p, &tr(lang, "Update yt-dlp", "تحديث yt-dlp"), Vec2::new(124.0, 30.0), can_update)
+                        row(ui, p, &tr(lang, "yt-dlp", "أداة تنزيل الوسائط"), &hint, true, |ui| {
+                            if ghost_button(ui, p, &tr(lang, "Update yt-dlp", "تحديث أداة تنزيل الوسائط"), Vec2::new(124.0, 30.0), can_update)
                                 .clicked() && can_update
                             {
                                 updater.start(ctx);
@@ -426,7 +426,7 @@ fn render_settings_lane(
                 group(ui, p, Icon::Globe, &tr(lang, "Browser & automation", "المتصفح والأتمتة"), |ui| {
                     row(
                         ui, p, &tr(lang, "Browser cookies for media", "ملفات تعريف الارتباط للوسائط"),
-                        &tr(lang, "Let yt-dlp use your chosen browser’s signed-in session.", "اسمح لأداة yt-dlp باستخدام جلسة تسجيل الدخول في المتصفح المحدد."),
+                        &tr(lang, "Let yt-dlp use your chosen browser’s signed-in session.", "اسمح لأداة تنزيل الوسائط باستخدام جلسة تسجيل الدخول في المتصفح المحدد."),
                         false, |ui| {
                             let before = settings.cookies_from_browser;
                             egui::ComboBox::from_id_salt("media_cookie_browser")
@@ -448,13 +448,28 @@ fn render_settings_lane(
                         &tr(
                             lang,
                             "Offer to download video links (YouTube, TikTok, X, Facebook) when you copy them.",
-                            "اعرض التحميل تلقائياً عند نسخ رابط فيديو (يوتيوب، تيك توك، X، فيسبوك).",
+                            "اعرض التحميل تلقائياً عند نسخ رابط فيديو (يوتيوب، تيك توك، إكس، فيسبوك).",
                         ),
                         false,
                         |ui| {
                             if toggle(ui, p, &mut settings.clipboard_monitor) {
                                 changed = true;
                             }
+                        },
+                    );
+
+                    row(
+                        ui,
+                        p,
+                        &tr(lang, "Confirm browser downloads", "تأكيد التنزيلات من المتصفح"),
+                        &tr(
+                            lang,
+                            "Review the file and save location before adding it to the queue.",
+                            "راجع الملف ومكان حفظه قبل إضافته إلى قائمة التنزيلات.",
+                        ),
+                        false,
+                        |ui| {
+                            changed |= toggle(ui, p, &mut settings.confirm_browser_downloads);
                         },
                     );
 
@@ -476,7 +491,7 @@ fn render_settings_lane(
 
                     if let Some((browser_name, ver)) = &live_ext {
                         let en = format!("Extension active via {} (v{})", browser_name, ver);
-                        let ar = format!("الإضافة متصلة ونشطة في {} (v{})", browser_name, ver);
+                        let ar = format!("الإضافة متصلة عبر {}، الإصدار {}", crate::ui::arabic::arabic_browser_name(browser_name), ver);
                         row(ui, p, &tr(lang, &en, &ar), "", false, |ui| {
                             status_dot(ui, p.success);
                         });
@@ -499,11 +514,14 @@ fn render_settings_lane(
                         } else {
                             (p.muted, "Not installed", "غير مثبتة")
                         };
-                        row(ui, p, browser.name, &tr(lang, en, ar), false, |ui| {
+                        row(ui, p, &crate::ui::arabic::browser_label(lang, browser.name), &tr(lang, en, ar), false, |ui| {
                             if !installed
-                                && ghost_button(ui, p, &tr(lang, "Connect", "ربط"), Vec2::new(90.0, 30.0), true).clicked()
+                                && ghost_button(ui, p, &tr(lang, "Connect", "ربط"), Vec2::new(90.0, 30.0), true)
+                                    .on_hover_text(browser.extensions_url)
+                                    .clicked()
                             {
-                                let _ = open_browser_extensions_setup(browser, ext_dir.as_deref());
+                                let _ = copy_extension_path(ext_dir.as_deref());
+                                let _ = open_browser_extensions_setup(browser, lang);
                                 *open_wizard = true;
                             }
                             status_dot(ui, dot);
@@ -684,7 +702,7 @@ fn startup_settings(
                 tr(
                     lang,
                     "Launch AD-DM when you sign in to Windows.",
-                    "شغّل AD-DM تلقائيًا عند تسجيل الدخول إلى Windows.",
+                    "شغّل التطبيق تلقائيًا عند تسجيل الدخول إلى ويندوز.",
                 )
             };
             row(
@@ -717,7 +735,7 @@ fn startup_settings(
                 &tr(
                     lang,
                     "Open AD-DM from its tray icon after launch.",
-                    "افتح AD-DM من أيقونته بجوار الساعة.",
+                    "افتح التطبيق من أيقونته بجوار الساعة.",
                 ),
                 true,
                 |ui| changed |= toggle(ui, p, &mut settings.start_minimized_to_tray),
@@ -801,7 +819,7 @@ fn network_settings(
                     &tr(
                         lang,
                         "Enter the host name or IP address and port.",
-                        "أدخل اسم المضيف أو عنوان IP ورقم المنفذ.",
+                        "أدخل اسم المضيف أو عنوان الشبكة ورقم المنفذ.",
                     ),
                     false,
                     |ui| {
@@ -916,7 +934,7 @@ fn ytdlp_status(lang: AppLanguage, state: &crate::ytdlp_update::UpdateState) -> 
             "جارٍ قراءة الإصدار المثبّت…",
         ),
         UpdateStatus::Ready => String::new(),
-        UpdateStatus::Missing => tr(lang, "yt-dlp was not found.", "لم يتم العثور على yt-dlp."),
+        UpdateStatus::Missing => tr(lang, "yt-dlp was not found.", "لم يُعثر على أداة تنزيل الوسائط."),
         UpdateStatus::CheckingRelease => tr(
             lang,
             "Checking the latest release…",
@@ -943,7 +961,7 @@ fn ytdlp_status(lang: AppLanguage, state: &crate::ytdlp_update::UpdateState) -> 
         UpdateStatus::Failed => tr(
             lang,
             "Could not update yt-dlp. Try again.",
-            "تعذّر تحديث yt-dlp. حاول مجدداً.",
+            "تعذّر تحديث أداة تنزيل الوسائط. حاول مجدداً.",
         ),
     };
     match (&state.version, status.is_empty()) {

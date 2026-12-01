@@ -47,7 +47,7 @@ pub(super) fn render_extension_wizard(
                             ui.add_space(6.0);
                             let msg = if let Some((browser, _)) = live_ext {
                                 let en = format!("Connected to {} — you're all set!", browser);
-                                let ar = format!("تم الربط بنجاح مع {} — كل شيء جاهز!", browser);
+                                let ar = format!("تم ربط الإضافة عبر {}.", crate::ui::arabic::arabic_browser_name(browser));
                                 tr(lang, &en, &ar)
                             } else {
                                 tr(
@@ -64,7 +64,7 @@ pub(super) fn render_extension_wizard(
                     egui::RichText::new(tr(
                         lang,
                         "You can now click the AD-DM button directly on YouTube or right-click any video/link.",
-                        "يمكنك الآن الضغط على زر AD-DM مباشرة في يوتيوب أو كليك يمين على أي فيديو أو رابط.",
+                        "استخدم زر التنزيل في يوتيوب، أو انقر بزر الفأرة الأيمن على الفيديو أو الرابط.",
                     ))
                     .size(12.5)
                     .color(p.muted),
@@ -75,26 +75,56 @@ pub(super) fn render_extension_wizard(
             ui.label(
                 egui::RichText::new(tr(
                     lang,
-                    "Choose your browser to open its Extensions page and copy the extension folder path:",
-                    "اختر متصفحك لفتح صفحة الإضافات ونسخ مسار المجلد تلقائياً:",
+                    "Choose your browser to open the AD-DM setup page and copy the extension folder path:",
+                    "اختر المتصفح لفتح دليل تثبيت الإضافة ونسخ مسار مجلدها.",
                 ))
                 .size(12.5)
                 .color(p.muted),
             );
             ui.add_space(8.0);
 
+            let launch_error_id = ui.id().with("extension-setup-launch-error");
+            let mut launch_error = ui.data(|data| data.get_temp::<&'static str>(launch_error_id));
             ui.horizontal_wrapped(|ui| {
                 for browser in &ext_report.browsers {
                     if !browser.browser_found {
                         continue;
                     }
-                    if gradient_button(ui, p, browser.name, egui::vec2(118.0, 32.0)).clicked() {
-                        if open_browser_extensions_setup(browser, ext_dir.as_deref()) {
+                    if gradient_button(ui, p, &crate::ui::arabic::browser_label(lang, browser.name), egui::vec2(118.0, 32.0)).clicked() {
+                        if copy_extension_path(ext_dir.as_deref()) {
                             *copied_flash = Some(Instant::now());
                         }
+                        launch_error = open_browser_extensions_setup(browser, lang)
+                            .err()
+                            .map(|_| browser.extensions_url);
                     }
                 }
             });
+
+            ui.data_mut(|data| {
+                if let Some(url) = launch_error {
+                    data.insert_temp(launch_error_id, url);
+                } else {
+                    data.remove::<&'static str>(launch_error_id);
+                }
+            });
+            ui.add_space(6.0);
+            if launch_error.is_some() {
+                ui.label(tr(lang, "Couldn't open the browser directly.", "تعذّر فتح المتصفح مباشرةً."));
+            }
+            ui.label(tr(
+                lang,
+                "To open the browser's Extensions page directly, type the matching address:",
+                "لفتح صفحة الإضافات مباشرةً، اكتب العنوان المناسب في شريط عناوين المتصفح:",
+            ));
+            let addresses = ext_report.browsers.iter()
+                .filter(|browser| browser.browser_found)
+                .map(|browser| browser.extensions_url)
+                .collect::<Vec<_>>()
+                .join("  ·  ");
+            if !addresses.is_empty() {
+                ui.label(egui::RichText::new(addresses).monospace().size(12.0).color(p.text));
+            }
 
             ui.add_space(12.0);
             egui::Frame::none()
@@ -107,17 +137,17 @@ pub(super) fn render_extension_wizard(
                         (
                             "1",
                             "Turn on Developer mode (top-right corner)",
-                            "فعّل وضع المطور Developer mode في أعلى الصفحة",
+                            "فعّل وضع المطوّر أعلى الصفحة",
                         ),
                         (
                             "2",
                             "Click Load unpacked",
-                            "اضغط على زر Load unpacked",
+                            "اختر تحميل إضافة غير مضغوطة",
                         ),
                         (
                             "3",
-                            "Press Ctrl+V in the address bar and click Select Folder",
-                            "اضغط Ctrl+V للصق المسار ثم Select Folder",
+                            "In the folder picker, paste the path into its address bar and select the folder",
+                            "الصق المسار في شريط العناوين داخل نافذة اختيار المجلد، ثم أكّد الاختيار",
                         ),
                     ] {
                         ui.horizontal(|ui| {

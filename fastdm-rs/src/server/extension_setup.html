@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install the AD-DM extension</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
+    body { margin: 0; padding: 32px 20px; }
+    main { max-width: 620px; margin: 0 auto; }
+    h1 { font-size: clamp(1.5rem, 5vw, 2.25rem); }
+    li { margin-block: 18px; padding-inline-start: 4px; line-height: 1.5; }
+    .copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
+    .copy[hidden] { display: none; }
+    input { flex: 1 1 245px; min-width: 0; direction: ltr; font: 14px ui-monospace, monospace; }
+    input, button { padding: 8px 10px; border: 0; border-radius: 6px; background: color-mix(in srgb, CanvasText 10%, Canvas); color: CanvasText; }
+    button { cursor: pointer; }
+    #status { min-height: 1.5em; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 id="heading">Install the AD-DM extension</h1>
+    <ol>
+      <li>
+        <span id="open">Copy this address and open a new tab (Ctrl+T). Paste it into the address bar and press Enter.</span>
+        <div class="copy">
+          <input id="address" aria-labelledby="open" readonly value="{{EXTENSIONS_URL}}">
+          <button type="button" data-copy="address">Copy address</button>
+        </div>
+      </li>
+      <li>
+        <span id="choose">Come back to this tab and copy the folder path.</span>
+        <div class="copy" id="folder-row">
+          <input id="folder" aria-labelledby="choose" readonly value="{{EXTENSION_FOLDER}}">
+          <button type="button" data-copy="folder">Copy folder path</button>
+        </div>
+      </li>
+      <li id="load">Switch to the Extensions tab, turn on Developer mode, and click Load unpacked. Paste the folder path into the picker’s address bar, press Enter, then select the folder.</li>
+    </ol>
+    <p id="reload-note">Already installed? Reload AD-DM on the Extensions page, then refresh the page with the download link.</p>
+    <p id="status" role="status"></p>
+  </main>
+  <script>
+    const ar = new URLSearchParams(location.search).get("lang") === "ar";
+    const folder = document.getElementById("folder");
+    if (ar) {
+      document.documentElement.lang = "ar";
+      document.documentElement.dir = "rtl";
+      document.title = "تثبيت إضافة AD-DM";
+      document.getElementById("heading").textContent = document.title;
+      document.getElementById("reload-note").textContent = "الإضافة مثبّتة بالفعل؟ أعد تحميل إضافة AD-DM من صفحة الإضافات، ثم حدّث الصفحة التي فيها رابط التنزيل.";
+      document.getElementById("open").textContent = "انسخ العنوان وافتح تبويبًا جديدًا. الصقه في شريط العناوين واضغط مفتاح الإدخال.";
+      document.getElementById("load").textContent = "ارجع إلى تبويب الإضافات. فعّل وضع المطوّر، واختر تحميل إضافة غير مضغوطة. الصق مسار المجلد في شريط العناوين داخل نافذة الاختيار، واضغط مفتاح الإدخال، ثم اختر المجلد.";
+      document.getElementById("choose").textContent = "ارجع إلى هذا التبويب وانسخ مسار المجلد.";
+      document.querySelector('[data-copy="address"]').textContent = "نسخ العنوان";
+      document.querySelector('[data-copy="folder"]').textContent = "نسخ مسار المجلد";
+    }
+    if (!folder.value) {
+      document.getElementById("folder-row").hidden = true;
+      document.getElementById("choose").textContent = ar
+        ? "مسار الإضافة غير متاح. افتح دليل الربط من تطبيق AD-DM."
+        : "The extension folder is unavailable. Return to the setup guide in AD-DM.";
+    }
+    for (const button of document.querySelectorAll("[data-copy]")) {
+      button.addEventListener("click", async () => {
+        const input = document.getElementById(button.dataset.copy);
+        const status = document.getElementById("status");
+        try {
+          await navigator.clipboard.writeText(input.value);
+          status.textContent = ar ? "تم النسخ." : "Copied.";
+        } catch {
+          input.select();
+          status.textContent = ar ? "النص محدّد. استخدم أمر النسخ." : "Press Ctrl+C to copy.";
+        }
+      });
+    }
+  </script>
+</body>
+</html>

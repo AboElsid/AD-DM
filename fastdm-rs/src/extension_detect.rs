@@ -35,6 +35,10 @@ fn clean_windows_path(p: PathBuf) -> PathBuf {
 }
 
 pub fn resolve_extension_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(path) = crate::bundled_media::extension_dir() {
+        return Some(clean_windows_path(path));
+    }
     let mut candidates = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join("extension"));
@@ -50,9 +54,6 @@ pub fn resolve_extension_dir() -> Option<PathBuf> {
             return Some(clean_windows_path(resolved));
         }
     }
-    #[cfg(windows)]
-    return crate::bundled_media::extension_dir().map(clean_windows_path);
-    #[cfg(not(windows))]
     None
 }
 
@@ -81,6 +82,10 @@ fn find_browser_exe(rel_paths: &[&str]) -> Option<PathBuf> {
     None
 }
 
+fn is_addm_name(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("ad-dm") || name.contains("إيه دي دي إم")
+}
+
 fn manifest_on_disk_is_addm(ext_path_str: &str) -> bool {
     let manifest_path = Path::new(ext_path_str).join("manifest.json");
     let Ok(text) = std::fs::read_to_string(manifest_path) else {
@@ -89,10 +94,19 @@ fn manifest_on_disk_is_addm(ext_path_str: &str) -> bool {
     let Ok(val) = serde_json::from_str::<Value>(&text) else {
         return false;
     };
-    val.get("name")
-        .and_then(|n| n.as_str())
-        .map(|n| n.to_lowercase().contains("ad-dm"))
-        .unwrap_or(false)
+    let name = val.get("name").and_then(Value::as_str).unwrap_or_default();
+    if is_addm_name(name) {
+        return true;
+    }
+    if name == "__MSG_extensionName__" {
+        let locale = Path::new(ext_path_str).join("_locales/en/messages.json");
+        if let Ok(text) = std::fs::read_to_string(locale) {
+            if let Ok(messages) = serde_json::from_str::<Value>(&text) {
+                return messages["extensionName"]["message"].as_str().is_some_and(is_addm_name);
+            }
+        }
+    }
+    false
 }
 
 fn check_profile_prefs(prefs_path: &Path, target_ext_norm: Option<&str>) -> Option<bool> {
@@ -108,7 +122,7 @@ fn check_profile_prefs(prefs_path: &Path, target_ext_norm: Option<&str>) -> Opti
             .get("manifest")
             .and_then(|m| m.get("name"))
             .and_then(|n| n.as_str())
-            .map(|n| n.to_lowercase().contains("ad-dm"))
+            .map(is_addm_name)
             .unwrap_or(false);
 
         let raw_path = info.get("path").and_then(|p| p.as_str());
@@ -190,21 +204,21 @@ pub fn detect_extensions() -> ExtensionReport {
     let browsers = vec![
         scan_browser(
             "Google Chrome",
-            "chrome://extensions",
+            "chrome://extensions/",
             r"Google\Chrome\User Data",
             &[r"Google\Chrome\Application\chrome.exe"],
             target_ref,
         ),
         scan_browser(
             "Microsoft Edge",
-            "edge://extensions",
+            "edge://extensions/",
             r"Microsoft\Edge\User Data",
             &[r"Microsoft\Edge\Application\msedge.exe"],
             target_ref,
         ),
         scan_browser(
             "Brave",
-            "brave://extensions",
+            "brave://extensions/",
             r"BraveSoftware\Brave-Browser\User Data",
             &[r"BraveSoftware\Brave-Browser\Application\brave.exe"],
             target_ref,
@@ -232,12 +246,16 @@ pub fn open_extension_folder(ext_dir: Option<&Path>) {
     }
 }
 
-pub fn open_browser_extensions_setup(browser: &BrowserExtStatus, ext_dir: Option<&Path>) -> bool {
-    let copied = copy_extension_path(ext_dir);
-    if let Some(exe) = &browser.exe_path {
-        let _ = Command::new(exe).arg(browser.extensions_url).spawn();
-    } else {
-        open_extension_folder(ext_dir);
-    }
-    copied
+pub fn open_browser_extensions_setup(browser: &BrowserExtStatus, lang: crate::models::AppLanguage) -> std::io::Result<()> {
+    let exe = browser.exe_path.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
+    let (browser_id, _) = browser.extensions_url.split_once("://").ok_or(std::io::ErrorKind::InvalidInput)?;
+    let locale = if lang == crate::models::AppLanguage::Arabic { "ar" } else { "en" };
+    let setup_url = format!(
+        "http://{}:{}/extension-setup/{}?lang={locale}",
+        crate::config::BRIDGE_HOST,
+        crate::config::BRIDGE_PORT,
+        browser_id
+    );
+    Command::new(exe).arg(setup_url).spawn()?;
+    Ok(())
 }

@@ -63,7 +63,7 @@ impl LinkImport {
                     p.danger,
                     match error {
                         ImportError::Unsupported => {
-                            tr(lang, "Choose a TXT or CSV file.", "اختر ملف TXT أو CSV.")
+                            tr(lang, "Choose a TXT or CSV file.", "اختر ملفًا نصيًا أو جدولًا مفصولًا بفواصل.")
                         }
                         ImportError::Unreadable => tr(
                             lang,
@@ -83,7 +83,7 @@ impl LinkImport {
                         ImportError::Empty => tr(
                             lang,
                             "No HTTP or HTTPS links were found.",
-                            "لم يُعثر على روابط HTTP أو HTTPS.",
+                            "لم يُعثر على روابط ويب صالحة.",
                         ),
                         ImportError::TooMany => tr(
                             lang,

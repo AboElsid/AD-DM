@@ -22,13 +22,13 @@
     #status {
       display: flex; align-items: center; gap: 7px;
       font-size: 12px; padding: 8px 10px; border-radius: 9px;
-      background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
+      background: rgba(255,255,255,0.04);
       margin-bottom: 12px; color: #94a3b8;
     }
     .dot { width: 7px; height: 7px; border-radius: 50%; background: #64748b; }
-    #status.ok { color: #34d399; border-color: rgba(16,185,129,0.28); background: rgba(16,185,129,0.08); }
+    #status.ok { color: #34d399; background: rgba(16,185,129,0.08); }
     #status.ok .dot { background: #10b981; }
-    #status.err { color: #f87171; border-color: rgba(239,68,68,0.28); background: rgba(239,68,68,0.08); }
+    #status.err { color: #f87171; background: rgba(239,68,68,0.08); }
     #status.err .dot { background: #ef4444; }
     button {
       width: 100%;
@@ -43,22 +43,21 @@
     button:hover { opacity: 0.92; transform: translateY(-1px); }
     button.secondary {
       background: rgba(255,255,255,0.06);
-      border: 1px solid rgba(255,255,255,0.1);
       margin-bottom: 0;
     }
     button.secondary:hover { background: rgba(255,255,255,0.12); }
     #capture-setting { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-size: 12px; }
     #capture-setting input { accent-color: #60a5fa; }
-    #detected { margin-block: 14px; border-top: 1px solid #303745; padding-block-start: 12px; }
+    #detected { margin-block: 14px; padding-block-start: 8px; }
     #detected h2 { font-size: 13px; margin-block-end: 7px; }
     #detected p { color: #aeb7c7; font-size: 12px; line-height: 1.4; }
     #streams { max-height: 240px; overflow-y: auto; }
     #streams button {
       justify-content: space-between; text-align: start; padding: 8px;
-      margin: 0 0 5px; border: 1px solid #303745; border-radius: 7px;
+      margin: 0 0 5px; border-radius: 7px;
       background: #171c26; transform: none; color: #f1f3f7;
     }
-    #streams button:hover { border-color: #3b82f6; }
+    #streams button:hover { background: #21314a; }
     #streams button:disabled { cursor: wait; opacity: 0.6; }
     #streams small { font-size: 11px; font-weight: 400; color: #aeb7c7; }
   </style>
@@ -69,18 +68,18 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
     </div>
     <div>
-      <div class="title">AD-DM</div>
-      <div class="sub">Universal Media Downloader</div>
+      <div class="title" data-message="appName">AD-DM</div>
+      <div class="sub" data-message="popupSubtitle">Media downloader</div>
     </div>
   </div>
-  <div id="status"><span class="dot"></span><span id="status-text">Checking connection...</span></div>
+  <div id="status"><span class="dot"></span><span id="status-text" data-message="checkingConnection">Checking connection...</span></div>
   <button id="dl-video">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>
-    Download Current Page (MP4)
+    <span data-message="downloadVideo">Download Current Page (MP4)</span>
   </button>
   <button id="dl-mp3" class="secondary">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-    Download Audio Only (MP3)
+    <span data-message="downloadAudio">Download Audio Only (MP3)</span>
   </button>
   <label id="capture-setting"><input type="checkbox" id="capture-downloads" disabled><span id="capture-label"></span></label>
   <section id="detected" aria-labelledby="detected-title" hidden>

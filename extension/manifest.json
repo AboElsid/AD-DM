@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "AD-DM — Universal Video, Movie & Audio Downloader",
-  "version": "2.5.0",
+  "name": "__MSG_extensionName__",
+  "version": "2.6.0",
   "default_locale": "en",
-  "description": "Send browser downloads to AD-DM and save video, audio and detected streams from supported sites.",
-  "permissions": ["contextMenus", "activeTab", "webRequest", "alarms", "storage", "downloads"],
+  "description": "__MSG_extensionDescription__",
+  "permissions": ["contextMenus", "activeTab", "webRequest", "alarms", "storage"],
   "optional_permissions": ["cookies"],
   "host_permissions": ["<all_urls>"],
   "background": {
@@ -12,9 +12,15 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "AD-DM Universal Downloader"
+    "default_title": "__MSG_appName__"
   },
   "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*", "https://youtube.com/*"],
+      "js": ["youtube-resolutions.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
     {
       "matches": ["<all_urls>"],
       "js": ["content.js"],

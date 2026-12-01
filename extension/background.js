@@ -1,5 +1,3 @@
-importScripts("download-handoff.js");
-
 const BRIDGE_URL = "http://127.0.0.1:47890";
 
 let lastHelloAt = 0;
@@ -28,7 +26,6 @@ function sendHello(force = false) {
 
 sendHello(true);
 
-installDownloadHandoff(BRIDGE_URL);
 
 const tabStreams = new Map();
 const streamStoragePrefix = "streams:";
@@ -135,17 +132,17 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "fastdm-download",
-      title: "Download with AD-DM",
+      title: chrome.i18n.getMessage("downloadWithApp"),
       contexts: ["link", "video", "audio", "page"]
     });
     chrome.contextMenus.create({
       id: "fastdm-batch",
-      title: "Queue selected links in AD-DM",
+      title: chrome.i18n.getMessage("queueSelectedLinks"),
       contexts: ["selection"]
     });
     chrome.contextMenus.create({
       id: "fastdm-mp3",
-      title: "Download Audio (MP3) with AD-DM",
+      title: chrome.i18n.getMessage("downloadAudio"),
       contexts: ["link", "video", "audio", "page"]
     });
     chrome.contextMenus.create({
@@ -397,6 +394,41 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === "FASTDM_DIRECT_DOWNLOAD_LINK") {
+    const url = pageKey(msg.url);
+    const page = pageKey(sender.url);
+    if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !sender.tab || sender.tab.incognito
+        || !url || !page || new URL(url).origin === BRIDGE_URL) return;
+    (async () => {
+      const { captureDownloads } = await chrome.storage.local.get({ captureDownloads: true });
+      if (!captureDownloads) return { ok: false };
+      const referer = !msg.omitReferer && new URL(url).origin === new URL(page).origin ? page : undefined;
+      const response = await fetch(`${BRIDGE_URL}/api/direct-download-link`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, referer, filename: msg.filename, explicit: msg.explicit === true }),
+        signal: AbortSignal.timeout(6500)
+      });
+      if (!response.ok) return { ok: false };
+      const receipt = await response.json();
+      return { ok: receipt.status === "accepted" && Boolean(receipt.id) };
+    })().then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === "FASTDM_MEDIA_RESOLUTIONS") {
+    const url = pageKey(msg.url);
+    const referer = pageKey(sender.url);
+    if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !sender.tab || !url || !referer) return;
+    fetch(`${BRIDGE_URL}/api/media-resolutions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, referer }),
+      signal: AbortSignal.timeout(28_000)
+    }).then(async (response) => {
+      sendResponse(response.ok ? await response.json() : null);
+    }).catch(() => sendResponse(null));
+    return true;
+  }
   if (msg.type === "FASTDM_DOWNLOAD") {
     sendToAdDm(msg.payload).then(sendResponse);
     return true;

@@ -78,6 +78,8 @@ pub struct AppSettings {
     pub category_names: [String; 6],
     pub audio_bitrate: String,
     pub clipboard_monitor: bool,
+    #[serde(default = "confirm_browser_downloads_default")]
+    pub confirm_browser_downloads: bool,
     #[serde(default)]
     pub ext_banner_dismissed: bool,
 }
@@ -110,9 +112,14 @@ impl Default for AppSettings {
             category_names: crate::categories::default_category_names(),
             audio_bitrate: "192K".to_string(),
             clipboard_monitor: false,
+            confirm_browser_downloads: confirm_browser_downloads_default(),
             ext_banner_dismissed: false,
         }
     }
+}
+
+fn confirm_browser_downloads_default() -> bool {
+    true
 }
 
 fn default_max_concurrent() -> usize {

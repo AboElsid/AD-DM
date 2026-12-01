@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, StatusCode};
 use reqwest::Response;
 use serde::Deserialize;
 
@@ -10,117 +10,156 @@ use crate::{
 };
 
 #[derive(Deserialize)]
-pub(super) struct DownloadHandoff {
+pub(super) struct DirectDownloadLink {
     url: String,
-    filename: String,
+    referer: Option<String>,
+    filename: Option<String>,
     #[serde(default)]
-    referer: String,
-    mime: String,
-    size: Option<u64>,
-    etag: Option<String>,
-    disposition: Option<String>,
+    explicit: bool,
 }
 
-impl DownloadHandoff {
+impl DirectDownloadLink {
     pub(super) async fn accept(
         self,
         manager: Arc<DownloadManager>,
-        extension_origin: &str,
+        origin: &str,
     ) -> Result<String, StatusCode> {
-        if !valid_component(&self.filename)
-            || self.filename.encode_utf16().count() > 255
-            || !self.has_evidence()
-        {
-            return Err(StatusCode::BAD_REQUEST);
-        }
         let url = web_url(&self.url).ok_or(StatusCode::BAD_REQUEST)?;
-        let page = web_url(&self.referer).map(String::from).unwrap_or_default();
-        let settings = manager.get_settings();
-        let client = network_settings::client_builder(&settings)
-            .and_then(|builder| {
-                // Chrome supplies the resolved URL. A new redirect may point to a login page.
-                builder
-                    .redirect(reqwest::redirect::Policy::none())
-                    .build()
-                    .map_err(|_| ())
-            })
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        let mut request = client
-            .get(url.clone())
-            .header(header::ACCEPT_ENCODING, "identity");
-        if !page.is_empty() {
-            request = request.header(header::REFERER, &page);
-        }
+        let page = self
+            .referer
+            .as_deref()
+            .and_then(web_url)
+            .map(String::from)
+            .unwrap_or_default();
+        let response = fetch_download(&manager, url.clone(), &page).await?;
+        let name = direct_link_filename(&response, self.filename.as_deref(), self.explicit)
+            .ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
+        stage_download(manager, url, page, name, origin, response).await
+    }
+}
 
-        let response = tokio::time::timeout(Duration::from_secs(4), request.send())
-            .await
-            .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-            .map_err(|_| StatusCode::BAD_GATEWAY)?;
+fn direct_link_filename(response: &Response, hint: Option<&str>, explicit: bool) -> Option<String> {
+    if response.status() != StatusCode::OK {
+        return None;
+    }
+    let headers = response.headers();
+    let mime = headers
+        .get(header::CONTENT_TYPE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .next()?
+        .trim()
+        .to_ascii_lowercase();
+    let disposition = headers
+        .get(header::CONTENT_DISPOSITION)
+        .and_then(|value| value.to_str().ok());
+    let attached = disposition
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("attachment"));
+    let binary = installer_mime(&mime)
+        || matches!(
+            mime.as_str(),
+            "application/zip"
+                | "application/gzip"
+                | "application/x-gzip"
+                | "application/x-7z-compressed"
+                | "application/vnd.rar"
+                | "application/x-rar-compressed"
+                | "application/x-tar"
+                | "application/x-iso9660-image"
+                | "application/x-msi"
+                | "application/vnd.android.package-archive"
+                | "application/zstd"
+                | "application/x-bzip2"
+        );
+    let explicitly_requested_file = explicit
+        && (matches!(
+            mime.as_str(),
+            "application/pdf" | "text/plain" | "text/csv" | "application/json"
+        ) || ["image/", "audio/", "video/"]
+            .iter()
+            .any(|prefix| mime.starts_with(prefix)));
+    if !attached && !binary && !explicitly_requested_file {
+        return None;
+    }
+    let url_name = response
+        .url()
+        .path_segments()?
+        .next_back()
+        .and_then(|value| {
+            percent_encoding::percent_decode_str(value)
+                .decode_utf8()
+                .ok()
+        });
+    disposition
+        .and_then(attachment_filename)
+        .filter(|name| valid_download_name(name))
+        .or_else(|| {
+            hint.filter(|name| valid_download_name(name))
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            url_name
+                .filter(|name| valid_download_name(name))
+                .map(|name| name.into_owned())
+        })
+}
 
-        if !self.matches_response(&response) {
-            return Err(StatusCode::CONFLICT);
-        }
-        // Leave the browser in control if the desktop cannot create its destination.
-        let request = DownloadRequest {
-            url: url.into(),
-            title: self.filename.clone(),
-            filename_hint: Some(self.filename),
-            mode: "Direct File (8x)".into(),
-            referer: page.clone(),
-            page_url: page,
-            extension_origin: extension_origin.into(),
-            ..Default::default()
-        };
-        manager
-            .enqueue_captured_download(request, response)
-            .await
-            .map_err(|_| StatusCode::CONFLICT)
+fn valid_download_name(name: &str) -> bool {
+    valid_component(name) && name.encode_utf16().count() <= 255
+}
+
+async fn fetch_download(
+    manager: &DownloadManager,
+    url: reqwest::Url,
+    page: &str,
+) -> Result<Response, StatusCode> {
+    let settings = manager.get_settings();
+    let client = network_settings::client_builder(&settings)
+        .and_then(|builder| {
+            // Chrome supplies the resolved URL. A new redirect may point to a login page.
+            builder
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| ())
+        })
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let mut request = client
+        .get(url.clone())
+        .header(header::ACCEPT_ENCODING, "identity");
+    if !page.is_empty() {
+        request = request.header(header::REFERER, page);
     }
 
-    fn has_evidence(&self) -> bool {
-        !self.mime.is_empty()
-            && (self.size.is_some_and(|size| size > 0)
-                || self.etag.as_ref().is_some_and(|value| !value.is_empty())
-                || self
-                    .disposition
-                    .as_ref()
-                    .is_some_and(|value| !value.is_empty()))
-    }
+    tokio::time::timeout(Duration::from_secs(4), request.send())
+        .await
+        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+        .map_err(|_| StatusCode::BAD_GATEWAY)
+}
 
-    fn matches_response(&self, response: &Response) -> bool {
-        response.status() == StatusCode::OK
-            && self.matches_headers(response.headers(), response.content_length())
-    }
-
-    fn matches_headers(&self, headers: &HeaderMap, length: Option<u64>) -> bool {
-        let get = |name| headers.get(name).and_then(|value| value.to_str().ok());
-        let Some(mime) = get(header::CONTENT_TYPE)
-            .and_then(|value| value.split(';').next())
-            .map(str::trim)
-        else {
-            return false;
-        };
-        let disposition = get(header::CONTENT_DISPOSITION);
-        let rotating_name =
-            installer_mime(&self.mime)
-                && installer_mime(mime)
-                && self.disposition.as_deref().zip(disposition).is_some_and(
-                    |(observed, received)| {
-                        same_installer_attachment(&self.filename, observed, received)
-                    },
-                );
-
-        (self.mime.eq_ignore_ascii_case(mime) || rotating_name)
-            && self.size.is_none_or(|size| length == Some(size))
-            && self
-                .etag
-                .as_deref()
-                .is_none_or(|etag| get(header::ETAG) == Some(etag))
-            && self
-                .disposition
-                .as_deref()
-                .is_none_or(|expected| disposition == Some(expected) || rotating_name)
-    }
+async fn stage_download(
+    manager: Arc<DownloadManager>,
+    url: reqwest::Url,
+    page: String,
+    filename: String,
+    origin: &str,
+    response: Response,
+) -> Result<String, StatusCode> {
+    let request = DownloadRequest {
+        url: url.into(),
+        title: filename.clone(),
+        filename_hint: Some(filename),
+        mode: "Direct File (8x)".into(),
+        referer: page.clone(),
+        page_url: page,
+        extension_origin: origin.into(),
+        ..Default::default()
+    };
+    manager
+        .enqueue_captured_download(request, response)
+        .await
+        .map_err(|_| StatusCode::CONFLICT)
 }
 
 fn installer_mime(mime: &str) -> bool {
@@ -161,74 +200,48 @@ fn attachment_filename(disposition: &str) -> Option<String> {
     filename
 }
 
-fn same_installer_attachment(filename: &str, observed: &str, received: &str) -> bool {
-    // Some CDNs attach a new reference to the same installer filename on every GET.
-    fn installer_name(filename: &str) -> Option<&str> {
-        if !valid_component(filename) {
-            return None;
-        }
-        let (stem, extension) = filename.rsplit_once('.')?;
-        let (base, suffix) = stem.rsplit_once('_')?;
-        let rotating_suffix = (6..=16).contains(&suffix.len())
-            && suffix.contains('-')
-            && suffix.bytes().any(|byte| byte.is_ascii_alphabetic())
-            && suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
-        (extension.eq_ignore_ascii_case("exe") && !base.is_empty() && rotating_suffix)
-            .then_some(base)
-    }
-
-    let Some(base) = installer_name(filename) else {
-        return false;
-    };
-    [observed, received].iter().all(|disposition| {
-        attachment_filename(disposition)
-            .as_deref()
-            .and_then(installer_name)
-            .is_some_and(|name| base.eq_ignore_ascii_case(name))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn accepts_chunked_installer_with_a_rotating_attachment_name() {
-        let handoff = DownloadHandoff {
-            url: "https://cdn.example.test/download/78.814".into(),
-            filename: "inert-tool_KQu-4y5.exe".into(),
-            referer: String::new(),
-            mime: "application/x-msdownload".into(),
-            size: None,
-            etag: None,
-            disposition: Some("attachment; filename*=UTF-8''inert-tool_KQu-4y5.exe".into()),
-        };
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            header::CONTENT_TYPE,
-            "application/octet-stream".parse().unwrap(),
-        );
-        headers.insert(
-            header::CONTENT_DISPOSITION,
-            "attachment; filename*=UTF-8''inert-tool_YZVc9-9.exe"
-                .parse()
-                .unwrap(),
-        );
-        assert!(handoff.matches_headers(&headers, None));
-        headers.insert(header::CONTENT_TYPE, "text/html".parse().unwrap());
-        assert!(!handoff.matches_headers(&headers, None));
-        headers.insert(
-            header::CONTENT_TYPE,
-            "application/octet-stream".parse().unwrap(),
-        );
-        headers.insert(
-            header::CONTENT_DISPOSITION,
-            "attachment; filename=other-tool_YZVc9-9.exe"
-                .parse()
-                .unwrap(),
-        );
-        assert!(!handoff.matches_headers(&headers, None));
+    #[tokio::test]
+    async fn direct_link_preflight_distinguishes_a_file_from_an_html_page() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let routes = axum::Router::new()
+            .route(
+                "/100MB.bin",
+                axum::routing::get(|| async {
+                    (
+                        [(header::CONTENT_TYPE, "application/octet-stream")],
+                        "fixture",
+                    )
+                }),
+            )
+            .route(
+                "/login.zip",
+                axum::routing::get(|| async { axum::response::Html("Sign in") }),
+            )
+            .route(
+                "/report.pdf",
+                axum::routing::get(|| async {
+                    ([(header::CONTENT_TYPE, "application/pdf")], "fixture")
+                }),
+            );
+        let server = tokio::spawn(async { axum::serve(listener, routes).await.unwrap() });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for (path, explicit, expected) in [
+            ("/100MB.bin", false, Some("100MB.bin")),
+            ("/login.zip", true, None),
+            ("/report.pdf", true, Some("report.pdf")),
+            ("/report.pdf", false, None),
+        ] {
+            let response = client.get(format!("{base}{path}")).send().await.unwrap();
+            assert_eq!(
+                direct_link_filename(&response, None, explicit).as_deref(),
+                expected
+            );
+        }
+        server.abort();
     }
 }

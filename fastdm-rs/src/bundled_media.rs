@@ -127,9 +127,41 @@ pub fn extension_dir() -> Option<PathBuf> {
         return Some(path.clone());
     }
     let path = crate::manager::app_config_dir().join("extension");
-    for (relative, bytes) in embedded::EXTENSION {
-        write_file(&path.join(relative), bytes).ok()?;
-    }
+    refresh_extension_bundle(&path).ok()?;
     let _ = EXTENSION.set(path.clone());
     Some(path)
+}
+
+
+fn refresh_extension_bundle(path: &Path) -> std::io::Result<()> {
+    // Replace scripts and translations first, then publish the manifest version.
+    for (relative, bytes) in embedded::EXTENSION.iter().filter(|(name, _)| *name != "manifest.json") {
+        write_file(&path.join(relative), bytes)?;
+    }
+    if let Some((_, manifest)) = embedded::EXTENSION.iter().find(|(name, _)| *name == "manifest.json") {
+        write_file(&path.join("manifest.json"), manifest)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod extension_tests {
+    use super::*;
+
+    #[test]
+    fn updates_an_existing_unpacked_extension_in_its_original_folder() {
+        let folder = std::env::temp_dir().join(format!("addm-extension-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let worker = folder.join("background.js");
+        let manifest = folder.join("manifest.json");
+        std::fs::write(&worker, "importScripts('download-handoff.js');").unwrap();
+        std::fs::write(&manifest, r#"{"version":"2.5.0"}"#).unwrap();
+        refresh_extension_bundle(&folder).unwrap();
+        refresh_extension_bundle(&folder).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(manifest).unwrap()).unwrap();
+        assert_eq!(json["version"], "2.6.0");
+        assert!(std::fs::read_to_string(worker).unwrap().contains("FASTDM_DIRECT_DOWNLOAD_LINK"));
+        assert!(folder.join("youtube-resolutions.js").is_file());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }
