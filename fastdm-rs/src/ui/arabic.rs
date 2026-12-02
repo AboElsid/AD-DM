@@ -1,3 +1,5 @@
+use std::{cell::RefCell, collections::HashMap};
+
 use eframe::egui;
 use unicode_bidi::{bidi_class, BidiClass, BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
@@ -154,10 +156,31 @@ pub fn shape_arabic(input: &str) -> String {
     visual
 }
 
+thread_local! {
+    static SHAPED: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+}
+
+/// `shape_arabic` with a small per-thread cache: the UI re-renders the same labels
+/// every frame, and shaping + bidi reordering is the expensive part.
+fn shape_arabic_cached(input: &str) -> String {
+    SHAPED.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(shaped) = cache.get(input) {
+            return shaped.clone();
+        }
+        if cache.len() >= 4096 {
+            cache.clear();
+        }
+        let shaped = shape_arabic(input);
+        cache.insert(input.to_owned(), shaped.clone());
+        shaped
+    })
+}
+
 pub fn tr(lang: AppLanguage, en: &str, ar: &str) -> String {
     match lang {
         AppLanguage::English => en.to_string(),
-        AppLanguage::Arabic => shape_arabic(ar),
+        AppLanguage::Arabic => shape_arabic_cached(ar),
     }
 }
 
@@ -167,7 +190,7 @@ pub fn browser_label(lang: AppLanguage, name: &str) -> String {
 
 pub fn arabic_browser_name(name: &str) -> &'static str {
     match name {
-        "Google Chrome" | "Chrome" => "غوغل كروم",
+        "Google Chrome" | "Chrome" => "جوجل كروم",
         "Microsoft Edge" | "Edge" => "مايكروسوفت إيدج",
         "Brave" => "بريف",
         "Firefox" => "فايرفوكس",

@@ -386,6 +386,7 @@ pub async fn run_direct(
             t.state = "done".into();
             t.progress = 1.0;
             t.file_path = fp;
+            t.final_size_bytes = Some(downloaded);
             t.status = format!("Completed  •  {}", format_bytes(downloaded));
         });
         return;

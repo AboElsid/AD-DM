@@ -16,6 +16,7 @@ pub(super) fn render_titlebar(
     lang: AppLanguage,
     active: &mut NavTab,
     schedule: Option<bool>,
+    busy: bool,
 ) -> TopBarActions {
     let mut actions = TopBarActions {
         open_folder: false,
@@ -44,6 +45,22 @@ pub(super) fn render_titlebar(
             }
             ui.with_layout(super::reading_order(lang), |ui| {
                 ui.add_space(14.0);
+                let activity = ctx.animate_bool_with_time(
+                    egui::Id::new("addm_titlebar_activity"),
+                    busy,
+                    0.7,
+                );
+                if activity > 0.01 {
+                    let center = ui.next_widget_position() + Vec2::splat(12.0);
+                    for (radius, alpha) in [(30.0_f32, 9.0_f32), (21.0, 13.0), (13.0, 18.0)] {
+                        ui.painter().circle_filled(
+                            center,
+                            radius,
+                            with_alpha(p.accent, (alpha * activity) as u8),
+                        );
+                    }
+                    ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                }
                 paint_logo(ui, p.accent_btn, 24.0);
                 ui.label(RichText::new("AD-DM").size(16.0).strong().color(p.text));
                 ui.add_space(12.0);
@@ -116,6 +133,26 @@ pub(super) fn render_titlebar(
                     }
                 });
             });
+            let activity = ctx.animate_bool_with_time(
+                egui::Id::new("addm_titlebar_activity"),
+                busy,
+                0.7,
+            );
+            let y = bar.bottom() - 1.5;
+            let segments = 44;
+            for index in 0..segments {
+                let a = index as f32 / segments as f32;
+                let b = (index + 1) as f32 / segments as f32;
+                let bell = (std::f32::consts::PI * (a + b) * 0.5).sin();
+                let alpha = (bell * (20.0 + 84.0 * activity)) as u8;
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(bar.left() + bar.width() * a, y),
+                        egui::pos2(bar.left() + bar.width() * b, y),
+                    ],
+                    Stroke::new(1.4_f32, with_alpha(p.accent, alpha)),
+                );
+            }
             ui.painter().hline(
                 bar.x_range(),
                 bar.bottom() - 0.5,

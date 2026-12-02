@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use eframe::egui::{self, FontId, RichText, Stroke, Vec2};
 
-use crate::config::format_bytes;
+use crate::categories::Category;
+use crate::config::{format_bytes, url_filename};
 use crate::file_integrity::{HashMatch, HashStatus};
 use crate::manager::DownloadManager;
 use crate::models::{AppLanguage, DownloadPriority, DownloadTask};
@@ -11,7 +12,11 @@ use crate::ui::theme::{ghost_button, gradient_button, mix, paint_icon, Icon, Pal
 
 use super::QueueView;
 
-const ROW_HEIGHT: f32 = 61.0;
+const ROW_HEIGHT: f32 = 52.0;
+const ROW_INSET: f32 = 8.0;
+const SIZE: f32 = 94.0;
+const EXPAND: f32 = 20.0;
+const CELL_GAP: f32 = 8.0;
 const PICK: f32 = 26.0;
 const ICON: f32 = 32.0;
 const PROGRESS: f32 = 104.0;
@@ -25,49 +30,79 @@ pub(super) fn render_list(
     manager: &Arc<DownloadManager>,
     rt: &tokio::runtime::Handle,
 ) {
-    super::super::reading_row(ui, lang, 30.0, false, |ui| {
-        let mut all = tasks.iter().all(|task| view.selected.contains(&task.id));
-        if ui
-            .checkbox(
-                &mut all,
-                tr(lang, "Select visible files", "تحديد الملفات المعروضة"),
-            )
-            .changed()
-        {
-            for task in tasks {
-                if all {
-                    view.selected.insert(task.id.clone());
-                } else {
-                    view.selected.remove(&task.id);
-                }
-            }
-        }
+    let selection_mode = !view.selected.is_empty();
+    let selection_width = if selection_mode { PICK + CELL_GAP } else { 0.0 };
+    let heading_width = name_width(ui.available_width(), selection_width);
+    super::super::reading_row(ui, lang, 22.0, false, |ui| {
+        ui.spacing_mut().item_spacing.x = CELL_GAP;
+        ui.add_space(ROW_INSET + selection_width + ICON + CELL_GAP);
+        column_heading(ui, p, heading_width, tr(lang, "File", "الملف"), false);
+        column_heading(ui, p, SIZE, tr(lang, "File size", "حجم الملف"), true);
+        column_heading(ui, p, PROGRESS, tr(lang, "Progress", "التقدّم"), true);
     });
-    ui.separator();
     let mut keyboard_target = None;
     if view.actions_blocked {
         view.task_menu = None;
     }
-    let name_width = (ui.available_width() - PICK - ICON - PROGRESS - 56.0).max(36.0);
     egui::ScrollArea::vertical()
+        .id_salt("download_list")
         .auto_shrink([false, false])
-        .show_rows(ui, ROW_HEIGHT + 1.0, tasks.len(), |ui, rows| {
-            for index in rows {
-                ui.push_id(&tasks[index].id, |ui| {
-                    let task = tasks[index];
-                    let (row, checkbox, title) = task_row(ui, p, lang, task, view, name_width);
+        .show(ui, |ui| {
+            let width = name_width(ui.available_width(), selection_width);
+            // Keep off-screen rows at their normal height without creating their widgets.
+            let stride = ROW_HEIGHT + ui.spacing().item_spacing.y;
+            let first_y = ui.next_widget_position().y;
+            let clip = ui.clip_rect();
+            let mut row_y = first_y;
+            let mut skipped = 0.0;
+            for task in tasks {
+                let expanded = view.detail.as_deref() == Some(&task.id);
+                if !expanded && (row_y + stride < clip.top() || row_y > clip.bottom()) {
+                    skipped += stride;
+                    row_y += stride;
+                    continue;
+                }
+                if skipped > 0.0 {
+                    ui.add_space(skipped);
+                    skipped = 0.0;
+                }
+                ui.push_id(&task.id, |ui| {
+                    let (row, checkbox, title) =
+                        task_row(ui, p, lang, task, view, width, selection_mode);
                     handle_row_pointer(ui, &row, checkbox, &task.id, view, &title);
                     if title.has_focus() {
-                        keyboard_target = Some(task);
+                        keyboard_target = Some(*task);
                     }
-                    if tasks[index].state == "queued" {
-                        queue_drop(ui, p, &row, tasks[index], manager);
+                    if task.state == "queued" {
+                        queue_drop(ui, p, &row, task, manager);
+                    }
+                    if view.detail.as_deref() == Some(&task.id) {
+                        egui::Frame::none()
+                            .fill(p.card_hover)
+                            .rounding(8.0)
+                            .inner_margin(egui::Margin::symmetric(16.0, 12.0))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                render_details(ui, p, lang, task, &mut view.detail, manager, rt);
+                            });
                     }
                 });
+                row_y = ui.next_widget_position().y;
+            }
+            if skipped > 0.0 {
+                ui.add_space(skipped);
             }
         });
+    if let Some(id) = view.retry_request.take() {
+        if let Some(task) = tasks.iter().find(|task| task.id == id) {
+            TaskAction::Toggle.run(ui.ctx(), task, manager, rt);
+        }
+    }
     if !view.actions_blocked {
         if let Some(task) = keyboard_target {
+            if ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Space)) {
+                toggle_selection(view, &task.id);
+            }
             for action in TaskAction::ALL {
                 if action.available(task) && ui.input_mut(|input| action.consume(input)) {
                     action.run(ui.ctx(), task, manager, rt);
@@ -79,8 +114,14 @@ pub(super) fn render_list(
     }
     if let Some((id, position)) = view.task_menu.clone() {
         if let Some(task) = tasks.iter().find(|task| task.id == id) {
+            let pivot = if lang == AppLanguage::Arabic {
+                egui::Align2::RIGHT_TOP
+            } else {
+                egui::Align2::LEFT_TOP
+            };
             let menu = egui::Area::new(ui.make_persistent_id("download_row_menu"))
                 .order(egui::Order::Foreground)
+                .pivot(pivot)
                 .fixed_pos(position)
                 .movable(false)
                 .show(ui.ctx(), |ui| {
@@ -92,8 +133,25 @@ pub(super) fn render_list(
                                 egui::Align::Min
                             };
                             let mut chosen = None;
+                            ui.set_width(226.0);
                             ui.with_layout(egui::Layout::top_down(align), |ui| {
-                                ui.set_min_width(220.0);
+                                let selection_label = if view.selected.contains(&id) {
+                                    tr(lang, "Deselect file", "إلغاء تحديد الملف")
+                                } else {
+                                    tr(lang, "Select file", "تحديد الملف")
+                                };
+                                if ui
+                                    .add(
+                                        egui::Button::new(selection_label)
+                                            .shortcut_text("Ctrl+Space")
+                                            .frame(false),
+                                    )
+                                    .clicked()
+                                {
+                                    toggle_selection(view, &id);
+                                    view.task_menu = None;
+                                }
+                                ui.separator();
                                 for action in TaskAction::ALL {
                                     if action.available(task)
                                         && ui
@@ -140,7 +198,7 @@ fn handle_row_pointer(
     view: &mut QueueView,
     title: &egui::Response,
 ) {
-    if view.actions_blocked {
+    if view.actions_blocked || view.retry_request.as_deref() == Some(id) {
         return;
     }
     let Some(point) = ui.ctx().pointer_interact_pos() else {
@@ -166,11 +224,12 @@ fn handle_row_pointer(
         return;
     };
     title.request_focus();
-    view.detail = Some(id.to_owned());
     if secondary {
         view.task_menu = Some((id.to_owned(), point));
-    } else if batch && !view.selected.remove(id) {
-        view.selected.insert(id.to_owned());
+    } else if batch {
+        toggle_selection(view, id);
+    } else {
+        toggle_details(&mut view.detail, id);
     }
 }
 
@@ -229,13 +288,14 @@ impl TaskAction {
         }
     }
 
-    fn shortcut_label(self, lang: AppLanguage) -> String {
+    fn shortcut_label(self, _lang: AppLanguage) -> String {
         match self {
-            Self::Toggle => tr(lang, "Space", "مسافة"),
-            Self::Open => tr(lang, "Enter", "إدخال"),
-            Self::Folder => tr(lang, "Ctrl+Enter", "تحكم + إدخال"),
-            Self::CopyLink => tr(lang, "Ctrl+C", "تحكم + سي"),
+            Self::Toggle => "Space",
+            Self::Open => "Enter",
+            Self::Folder => "Ctrl+Enter",
+            Self::CopyLink => "Ctrl+C",
         }
+        .to_owned()
     }
 
     fn label(self, lang: AppLanguage, task: &DownloadTask) -> String {
@@ -280,16 +340,109 @@ impl TaskAction {
     }
 }
 
-fn kind_icon(title: &str) -> Icon {
-    let ext = title
-        .rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v" => Icon::Video,
-        "mp3" | "m4a" | "wav" | "flac" | "opus" | "aac" | "ogg" => Icon::Audio,
-        _ => Icon::File,
+/// Checkbox boxes drawn square with a visible border (the global widget rounding
+/// would otherwise turn these small boxes into circles).
+pub(super) fn square_checkboxes(ui: &mut egui::Ui, p: Palette) {
+    let widgets = &mut ui.visuals_mut().widgets;
+    for style in [
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+    ] {
+        style.rounding = egui::Rounding::same(4.0);
+        style.bg_stroke = Stroke::new(1.0_f32, p.muted);
     }
+}
+
+fn name_width(width: f32, selection_width: f32) -> f32 {
+    (width - 2.0 * ROW_INSET - selection_width - ICON - SIZE - PROGRESS - EXPAND - 4.0 * CELL_GAP)
+        .max(72.0)
+}
+
+fn column_heading(ui: &mut egui::Ui, p: Palette, width: f32, text: String, centered: bool) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), egui::Sense::hover());
+    let (position, align) = if centered {
+        (rect.center(), egui::Align2::CENTER_CENTER)
+    } else if ui.layout().prefer_right_to_left() {
+        (rect.right_center(), egui::Align2::RIGHT_CENTER)
+    } else {
+        (rect.left_center(), egui::Align2::LEFT_CENTER)
+    };
+    ui.painter()
+        .text(position, align, text, FontId::proportional(13.0), p.muted);
+}
+
+fn toggle_selection(view: &mut QueueView, id: &str) {
+    if !view.selected.remove(id) {
+        view.selected.insert(id.to_owned());
+    }
+}
+
+fn toggle_details(detail: &mut Option<String>, id: &str) {
+    *detail = (detail.as_deref() != Some(id)).then(|| id.to_owned());
+}
+
+pub(crate) fn file_icon(task: &DownloadTask) -> Icon {
+    if task.mode == "Audio (MP3)" && !task.badge.starts_with("DIRECT") {
+        return Icon::Audio;
+    }
+    let names = [
+        task.file_path.as_str(),
+        task.filename_hint.as_deref().unwrap_or_default(),
+        &task.title,
+        url_filename(&task.url),
+    ];
+    for name in names {
+        match Category::from_filename(name) {
+            Category::Video => return Icon::Video,
+            Category::Audio => return Icon::Audio,
+            Category::Compressed => return Icon::Archive,
+            Category::Programs => return Icon::Program,
+            Category::Documents => return Icon::Document,
+            Category::Other => {}
+        }
+        let extension = std::path::Path::new(name)
+            .extension()
+            .and_then(|ext| ext.to_str());
+        if let Some(extension) = extension {
+            match extension.to_ascii_lowercase().as_str() {
+                "jpg" | "jpeg" | "png" | "gif" | "webp" | "avif" | "svg" | "bmp" | "ico"
+                | "heic" | "tif" | "tiff" => return Icon::Image,
+                "bin" | "dat" => return Icon::Document,
+                _ => {}
+            }
+        }
+    }
+    if task.badge.starts_with("MEDIA") || task.badge == "HLS / DASH" {
+        Icon::Video
+    } else {
+        Icon::Document
+    }
+}
+
+pub(crate) fn file_size(ui: &egui::Ui, task: &DownloadTask) -> Option<u64> {
+    if task.state != "done" {
+        return task.resume_total;
+    }
+    task.final_size_bytes
+        .or_else(|| {
+            if task.playlist || task.file_path.is_empty() {
+                return None;
+            }
+            // Older saved downloads don't have a persisted size. Look it up once
+            // when the row is first displayed.
+            let id = egui::Id::new((&task.id, &task.file_path, "saved_size"));
+            if let Some(size) = ui.data(|data| data.get_temp::<Option<u64>>(id)) {
+                return size;
+            }
+            let size = std::fs::metadata(&task.file_path)
+                .ok()
+                .filter(|metadata| metadata.is_file())
+                .map(|metadata| metadata.len());
+            ui.data_mut(|data| data.insert_temp(id, size));
+            size
+        })
+        .or(task.resume_total)
 }
 
 fn task_row(
@@ -299,55 +452,48 @@ fn task_row(
     task: &DownloadTask,
     view: &mut QueueView,
     name_width: f32,
+    selection_mode: bool,
 ) -> (egui::Response, egui::Rect, egui::Response) {
-    let mut checked = view.selected.contains(&task.id);
+    let checked = view.selected.contains(&task.id);
     let focused = view.detail.as_ref() == Some(&task.id);
     let fill = if focused {
         mix(p.card_hover, p.accent, 0.12)
     } else if checked {
         p.nav_active
     } else {
-        p.card
+        mix(p.card, p.card_hover, 0.45)
     };
     let mut checkbox_rect = egui::Rect::NOTHING;
     let row = egui::Frame::none()
         .fill(fill)
-        .inner_margin(egui::Margin::symmetric(8.0, 0.0))
+        .inner_margin(egui::Margin::symmetric(ROW_INSET, 0.0))
         .rounding(8.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             super::super::reading_row(ui, lang, ROW_HEIGHT, false, |ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
-                let checkbox_size = egui::vec2(PICK, ROW_HEIGHT);
-                let show_checkbox = checked
-                    || ui.rect_contains_pointer(ui.available_rect_before_wrap())
-                    || ui.input(|input| input.modifiers.ctrl || input.modifiers.command);
-                if show_checkbox {
-                    let checkbox =
-                        ui.add_sized(checkbox_size, egui::Checkbox::without_text(&mut checked));
+                ui.spacing_mut().item_spacing.x = CELL_GAP;
+                if selection_mode {
+                    square_checkboxes(ui, p);
+                    let mut selected = checked;
+                    let checkbox = ui.add_sized(
+                        Vec2::new(PICK, ROW_HEIGHT),
+                        egui::Checkbox::without_text(&mut selected),
+                    );
                     checkbox_rect = checkbox.rect;
                     if checkbox.changed() {
-                        if checked {
-                            view.selected.insert(task.id.clone());
-                        } else {
-                            view.selected.remove(&task.id);
-                        }
+                        toggle_selection(view, &task.id);
                     }
-                } else {
-                    (checkbox_rect, _) =
-                        ui.allocate_exact_size(checkbox_size, egui::Sense::hover());
                 }
 
                 let waiting = task.state == "queued";
-                let sense = if waiting {
-                    egui::Sense::drag()
-                } else {
-                    egui::Sense::click()
-                };
-                let (tile, grip) = ui.allocate_exact_size(Vec2::new(ICON, ROW_HEIGHT), sense);
-                let box_rect = egui::Rect::from_center_size(tile.center(), Vec2::splat(28.0));
-                ui.painter()
-                    .rect_filled(box_rect, 8.0, mix(p.card, p.accent, 0.20));
+                let (tile, grip) = ui.allocate_exact_size(
+                    Vec2::new(ICON, ROW_HEIGHT),
+                    if waiting {
+                        egui::Sense::drag()
+                    } else {
+                        egui::Sense::hover()
+                    },
+                );
                 if waiting {
                     grip.dnd_set_drag_payload(QueueDrag {
                         id: task.id.clone(),
@@ -356,35 +502,22 @@ fn task_row(
                     let hint = tr(
                         lang,
                         "Drag to reorder within this priority",
-                        "اسحب لإعادة الترتيب ضمن هذه الأولوية",
+                        "اسحب لإعادة الترتيب ضمن نفس الأولوية",
                     );
-                    grip.on_hover_text(format!("{} · {hint}", priority_label(lang, task.priority)));
-                    paint_icon(
-                        ui.painter(),
-                        Icon::Grip,
-                        box_rect.center(),
-                        7.5,
-                        if task.priority == DownloadPriority::High {
-                            p.accent
-                        } else {
-                            p.muted
-                        },
-                    );
-                } else {
-                    if grip
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        view.detail = Some(task.id.clone());
-                    }
-                    paint_icon(
-                        ui.painter(),
-                        kind_icon(&task.title),
-                        box_rect.center(),
-                        7.5,
-                        p.accent,
-                    );
+                    grip.on_hover_text(format!("{} · {hint}", priority_label(lang, task.priority)))
+                        .on_hover_cursor(egui::CursorIcon::Grab);
                 }
+                let box_rect = egui::Rect::from_center_size(tile.center(), Vec2::splat(32.0));
+                let icon = file_icon(task);
+                let color = match icon {
+                    Icon::Video | Icon::Program => p.accent,
+                    Icon::Audio => p.success,
+                    Icon::Archive => p.warning,
+                    _ => p.text,
+                };
+                ui.painter()
+                    .rect_filled(box_rect, 8.0, mix(p.card, color, 0.14));
+                paint_icon(ui.painter(), icon, box_rect.center(), 8.0, color);
 
                 let title = if task.title == "Fetching..." {
                     tr(lang, "Getting file name…", "جارٍ تحديد اسم الملف…")
@@ -401,7 +534,7 @@ fn task_row(
                     "running" => (tr(lang, "Downloading", "قيد التحميل"), p.accent),
                     "queued" => (tr(lang, "Waiting", "في الانتظار"), p.muted),
                     "done" => (tr(lang, "Completed", "مكتمل"), p.success),
-                    "paused" => (tr(lang, "Paused", "متوقف مؤقتًا"), p.muted),
+                    "paused" => (tr(lang, "Paused", "متوقف مؤقتًا"), p.warning),
                     "expired" => (tr(lang, "Link expired", "انتهت صلاحية الرابط"), p.danger),
                     _ => (tr(lang, "Needs attention", "بحاجة إلى مراجعة"), p.danger),
                 };
@@ -420,12 +553,7 @@ fn task_row(
                         &title,
                     )
                 });
-                let response = response
-                    .on_hover_text(&title)
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                if response.clicked() {
-                    view.detail = Some(task.id.clone());
-                }
+                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 let align = if lang == AppLanguage::Arabic {
                     egui::Align::Max
                 } else {
@@ -433,7 +561,7 @@ fn task_row(
                 };
                 let mut name_ui = ui.new_child(
                     egui::UiBuilder::new()
-                        .max_rect(text_rect.shrink2(Vec2::new(0.0, 9.0)))
+                        .max_rect(text_rect.shrink2(Vec2::new(0.0, 7.0)))
                         .layout(egui::Layout::top_down(align)),
                 );
                 name_ui.set_clip_rect(ui.clip_rect().intersect(text_rect));
@@ -444,31 +572,110 @@ fn task_row(
                 );
                 super::super::reading_row(&mut name_ui, lang, 16.0, false, |ui| {
                     ui.add(egui::Label::new(RichText::new(state).small().color(color)).truncate());
+                    let mut extras = Vec::new();
+                    if let Ok(url) = reqwest::Url::parse(&task.url) {
+                        if let Some(host) = url.host_str() {
+                            extras.push(host.strip_prefix("www.").unwrap_or(host).to_owned());
+                        }
+                    }
                     if let Some(speed) = task.speed_bytes_per_sec {
+                        extras.push(format!("{}/s", format_bytes(speed)));
+                    }
+                    if task.state == "running" {
+                        if let Some(eta) = task.eta_seconds {
+                            extras.push(format_eta(eta));
+                        }
+                    }
+                    for extra in extras {
+                        ui.label(RichText::new("·").small().color(p.muted));
                         ui.add(
-                            egui::Label::new(
-                                RichText::new(format!("{}/s", format_bytes(speed)))
-                                    .small()
-                                    .color(p.muted),
-                            )
-                            .truncate(),
+                            egui::Label::new(RichText::new(extra).small().color(p.muted))
+                                .truncate(),
                         );
                     }
                 });
+
+                let (size_rect, size_response) =
+                    ui.allocate_exact_size(Vec2::new(SIZE, ROW_HEIGHT), egui::Sense::hover());
+                let size = file_size(ui, task);
+                let size_text = size
+                    .map(format_bytes)
+                    .unwrap_or_else(|| tr(lang, "Unknown", "غير معروف"));
+                ui.painter().text(
+                    size_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    &size_text,
+                    if size.is_some() {
+                        FontId::monospace(13.0)
+                    } else {
+                        FontId::proportional(12.0)
+                    },
+                    if size.is_some() { p.text } else { p.muted },
+                );
+                let size_label = format!("{} · {size_text}", tr(lang, "File size", "حجم الملف"));
+                size_response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &size_label)
+                });
+                size_response.on_hover_text(size_label);
 
                 let progress = if task.state == "done" {
                     1.0
                 } else {
                     (task.progress as f32).clamp(0.0, 1.0)
                 };
-                if task.state == "running" || progress > 0.0 {
-                    if progress_bar(ui, p, lang, progress, task.state == "done")
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
+                if task.state == "error" {
+                    if ghost_button(
+                        ui,
+                        p,
+                        &tr(lang, "Retry", "إعادة المحاولة"),
+                        Vec2::new(PROGRESS, 28.0),
+                        !view.actions_blocked,
+                    )
+                    .clicked()
                     {
-                        view.detail = Some(task.id.clone());
+                        view.retry_request = Some(task.id.clone());
                     }
+                } else {
+                    progress_bar(ui, p, lang, progress, task.state == "done");
                 }
+
+                let (chevron, expand) =
+                    ui.allocate_exact_size(Vec2::new(EXPAND, ROW_HEIGHT), egui::Sense::click());
+                let label = if focused {
+                    tr(lang, "Hide details", "إخفاء التفاصيل")
+                } else {
+                    tr(lang, "Show details", "عرض التفاصيل")
+                };
+                expand.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label)
+                });
+                if !view.actions_blocked
+                    && expand.clicked()
+                    && !expand.clicked_by(egui::PointerButton::Primary)
+                {
+                    toggle_details(&mut view.detail, &task.id);
+                }
+                expand
+                    .on_hover_text(label)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let c = chevron.center();
+                let points = if focused {
+                    [
+                        c + egui::vec2(-4.0, 2.0),
+                        c + egui::vec2(0.0, -2.0),
+                        c + egui::vec2(4.0, 2.0),
+                    ]
+                } else {
+                    [
+                        c + egui::vec2(-4.0, -2.0),
+                        c + egui::vec2(0.0, 2.0),
+                        c + egui::vec2(4.0, -2.0),
+                    ]
+                };
+                ui.painter().add(egui::Shape::line(
+                    points.to_vec(),
+                    Stroke::new(1.5_f32, p.muted),
+                ));
                 response
             })
             .inner
@@ -542,10 +749,14 @@ fn progress_bar(
         Vec2::new(PROGRESS - 48.0, 6.0),
     );
     paint_progress(ui, p, lang, bar, progress, done);
+    let percent = format!("{:.0}%", progress * 100.0);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, true, &percent)
+    });
     ui.painter().text(
         egui::pos2(label_x, rect.center().y),
         label_align,
-        format!("{:.0}%", progress * 100.0),
+        percent,
         FontId::monospace(12.0),
         p.muted,
     );
@@ -603,7 +814,7 @@ fn format_eta(seconds: u64) -> String {
     }
 }
 
-pub(super) fn render_details(
+fn render_details(
     ui: &mut egui::Ui,
     p: Palette,
     lang: AppLanguage,
@@ -618,77 +829,28 @@ pub(super) fn render_details(
         egui::Align::Min
     };
     ui.with_layout(egui::Layout::top_down(align), |ui| {
-        let title = if task.title == "Fetching..." {
-            tr(lang, "Getting file name…", "جارٍ جلب اسم الملف…")
-        } else {
-            display_title(&task.title)
-        };
-        ui.add(egui::Label::new(RichText::new(title).size(21.0).strong().color(p.text)).wrap());
         ui.add(
             egui::Label::new(
                 RichText::new(localize_status(lang, &task.status))
                     .size(12.0)
-                    .color(if matches!(task.state.as_str(), "error" | "expired") {
-                        p.danger
-                    } else {
-                        p.muted
+                    .color(match task.state.as_str() {
+                        "error" | "expired" => p.danger,
+                        "paused" => p.warning,
+                        _ => p.muted,
                     }),
             )
             .wrap(),
         );
-        let progress = if task.state == "done" {
-            1.0
-        } else {
-            (task.progress as f32).clamp(0.0, 1.0)
-        };
-        if task.state == "running" || progress > 0.0 {
-            let done = task.state == "done";
-            super::super::reading_row(ui, lang, 19.0, false, |ui| {
-                ui.label(
-                    RichText::new(format!("{:.0}%", progress * 100.0))
-                        .monospace()
-                        .color(if done { p.success } else { p.text }),
-                );
-                let (bar, response) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width().max(0.0), 7.0),
-                    egui::Sense::hover(),
-                );
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::WidgetType::ProgressIndicator,
-                        true,
-                        format!("{:.0}%", progress * 100.0),
-                    )
-                });
-                paint_progress(ui, p, lang, bar, progress, done);
-            });
+        let folder = std::path::Path::new(&task.file_path)
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| task.save_dir.clone());
+        if !folder.is_empty() {
+            detail_text(ui, p, lang, tr(lang, "Saved in", "مجلد الحفظ"), &folder);
         }
-        if let Some(speed) = task.speed_bytes_per_sec {
-            detail_value(
-                ui,
-                p,
-                lang,
-                tr(lang, "Speed", "السرعة"),
-                format!("{}/s", format_bytes(speed)),
-            );
-        }
-        if let Some(eta) = task.eta_seconds {
-            detail_value(
-                ui,
-                p,
-                lang,
-                tr(lang, "Time remaining", "الوقت المتبقي"),
-                format_eta(eta),
-            );
-        }
-        if let Some(total) = task.resume_total.filter(|total| *total > 0) {
-            detail_value(
-                ui,
-                p,
-                lang,
-                tr(lang, "File size", "حجم الملف"),
-                format_bytes(total),
-            );
+        if !task.url.is_empty() {
+            detail_text(ui, p, lang, tr(lang, "Source", "المصدر"), &task.url);
         }
         ui.add_space(5.0);
         super::super::reading_row(ui, lang, 36.0, true, |ui| {
@@ -820,7 +982,7 @@ pub(super) fn render_details(
                     ui.label(tr(
                         lang,
                         "Task speed limit (KB/s)",
-                        "حد سرعة التحميل (كيلوبايت/ث)",
+                        "حد سرعة التحميل (KB/s)",
                     ));
                     let mut limit = task.speed_limit_kib;
                     if ui
@@ -867,10 +1029,11 @@ pub(super) fn render_details(
     });
 }
 
-fn detail_value(ui: &mut egui::Ui, p: Palette, lang: AppLanguage, label: String, value: String) {
+fn detail_text(ui: &mut egui::Ui, p: Palette, lang: AppLanguage, label: String, value: &str) {
     super::super::reading_row(ui, lang, 20.0, false, |ui| {
         ui.label(RichText::new(label).color(p.muted));
-        ui.label(RichText::new(value).monospace().color(p.text));
+        ui.add(egui::Label::new(RichText::new(value).small().color(p.text)).truncate())
+            .on_hover_text(value);
     });
 }
 
@@ -883,64 +1046,78 @@ fn integrity_details(
     rt: &tokio::runtime::Handle,
 ) {
     let integrity = &task.integrity;
-    egui::CollapsingHeader::new(tr(lang, "File integrity", "سلامة الملف"))
-        .id_salt((&task.id, "file_integrity"))
-        .show(ui, |ui| {
-            let mut sha256 = integrity.expected_sha256.clone();
-            let mut md5 = integrity.expected_md5.clone();
-            let computed = integrity.computed.as_ref();
-            let sha_changed = hash_row(
-                ui,
-                p,
-                lang,
-                tr(lang, "Expected SHA-256", "بصمة شا ٢٥٦ المتوقعة"),
-                &mut sha256,
-                integrity.sha256_match(),
-                computed.map(|hashes| hashes.sha256.as_str()),
-            );
-            let md5_changed = hash_row(
-                ui,
-                p,
-                lang,
-                tr(lang, "Expected MD5", "بصمة إم دي ٥ المتوقعة"),
-                &mut md5,
-                integrity.md5_match(),
-                computed.map(|hashes| hashes.md5.as_str()),
-            );
-            if sha_changed || md5_changed {
-                let _guard = rt.enter();
-                manager.set_expected_hashes(&task.id, sha256, md5);
+    let id = ui.make_persistent_id("file_integrity");
+    let mut section =
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    super::super::reading_row(ui, lang, 28.0, false, |ui| {
+        let label = tr(lang, "Verify file integrity", "التحقّق من سلامة الملف");
+        let arrow = if section.is_open() { "▴" } else { "▾" };
+        let text = if lang == AppLanguage::Arabic {
+            format!("{label}  {arrow}")
+        } else {
+            format!("{arrow}  {label}")
+        };
+        if ui.button(text).clicked() {
+            section.toggle(ui);
+        }
+    });
+    section.show_body_unindented(ui, |ui| {
+        let mut sha256 = integrity.expected_sha256.clone();
+        let mut md5 = integrity.expected_md5.clone();
+        let computed = integrity.computed.as_ref();
+        let sha_changed = hash_row(
+            ui,
+            p,
+            lang,
+            tr(lang, "Expected SHA-256", "قيمة SHA-256 المتوقعة"),
+            &mut sha256,
+            integrity.sha256_match(),
+            computed.map(|hashes| hashes.sha256.as_str()),
+        );
+        let md5_changed = hash_row(
+            ui,
+            p,
+            lang,
+            tr(lang, "Expected MD5", "قيمة MD5 المتوقعة"),
+            &mut md5,
+            integrity.md5_match(),
+            computed.map(|hashes| hashes.md5.as_str()),
+        );
+        if sha_changed || md5_changed {
+            let _guard = rt.enter();
+            manager.set_expected_hashes(&task.id, sha256, md5);
+        }
+        if task.state == "done" {
+            let checking = integrity.status.is_checking();
+            if checking {
+                ui.label(tr(lang, "Calculating hashes…", "جارٍ حساب البصمات…"));
+            } else if integrity.status == HashStatus::Failed {
+                ui.colored_label(
+                    p.danger,
+                    tr(
+                        lang,
+                        "Could not read the saved file.",
+                        "تعذّرت قراءة الملف المحفوظ.",
+                    ),
+                );
             }
-            if task.state == "done" {
-                let checking = integrity.status.is_checking();
-                if checking {
-                    ui.label(tr(lang, "Calculating hashes…", "جارٍ حساب البصمات…"));
-                } else if integrity.status == HashStatus::Failed {
-                    ui.colored_label(
-                        p.danger,
-                        tr(
-                            lang,
-                            "Could not read the saved file.",
-                            "تعذّرت قراءة الملف المحفوظ.",
-                        ),
-                    );
-                }
-                let can_check = !checking && !task.file_path.is_empty();
+            let can_check = !checking && !task.file_path.is_empty();
+            super::super::reading_row(ui, lang, 30.0, false, |ui| {
                 if ghost_button(
                     ui,
                     p,
-                    &tr(lang, "Check file", "فحص الملف"),
+                    &tr(lang, "Verify file", "تحقّق من الملف"),
                     Vec2::new(104.0, 28.0),
                     can_check,
                 )
                 .clicked()
-                    && can_check
                 {
                     let _guard = rt.enter();
                     manager.check_file_integrity(&task.id);
                 }
-            }
-        });
+            });
+        }
+    });
     ui.add_space(8.0);
 }
 
@@ -1033,8 +1210,16 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        let (response, checkbox, title) =
-                            task_row(ui, p, AppLanguage::Arabic, &task, &mut view, 370.0);
+                        let selection_mode = !view.selected.is_empty();
+                        let (response, checkbox, title) = task_row(
+                            ui,
+                            p,
+                            AppLanguage::Arabic,
+                            &task,
+                            &mut view,
+                            320.0,
+                            selection_mode,
+                        );
                         row = response.rect;
                         checkbox_rect = checkbox;
                         handle_row_pointer(ui, &response, checkbox, &task.id, &mut view, &title);
@@ -1047,9 +1232,15 @@ mod tests {
                     "Windows accessibility focus must reference a real widget"
                 );
             }
-            (row, checkbox_rect, view.selected.contains("row"))
+            (
+                row,
+                checkbox_rect,
+                view.selected.contains("row"),
+                view.detail.is_some(),
+            )
         };
-        let (row, checkbox, _) = frame(vec![]);
+        let (row, checkbox, _, _) = frame(vec![]);
+        assert_eq!(checkbox, egui::Rect::NOTHING);
         let pos = row.center();
         let event = |pos, button, pressed, modifiers| egui::Event::PointerButton {
             pos,
@@ -1057,25 +1248,35 @@ mod tests {
             pressed,
             modifiers,
         };
-        let click = |frame: &mut dyn FnMut(Vec<egui::Event>) -> (egui::Rect, egui::Rect, bool),
-                     point,
-                     button,
-                     modifiers| {
-            frame(vec![egui::Event::PointerMoved(point)]);
-            frame(vec![event(point, button, true, modifiers)]);
-            frame(vec![event(point, button, false, modifiers)]).2
-        };
+        let click =
+            |frame: &mut dyn FnMut(Vec<egui::Event>) -> (egui::Rect, egui::Rect, bool, bool),
+             point,
+             button,
+             modifiers| {
+                frame(vec![egui::Event::PointerMoved(point)]);
+                frame(vec![event(point, button, true, modifiers)]);
+                let (_, _, selected, expanded) =
+                    frame(vec![event(point, button, false, modifiers)]);
+                (selected, expanded)
+            };
         let primary = egui::PointerButton::Primary;
         let secondary = egui::PointerButton::Secondary;
         let no_modifiers = egui::Modifiers::NONE;
         let ctrl = egui::Modifiers::CTRL;
-        assert!(!click(&mut frame, pos, primary, no_modifiers));
-        assert!(click(&mut frame, pos, primary, ctrl));
-        assert!(click(&mut frame, pos, primary, no_modifiers));
-        assert!(click(&mut frame, pos, secondary, no_modifiers));
-        assert!(!click(&mut frame, pos, primary, ctrl));
-        assert!(click(&mut frame, checkbox.center(), primary, no_modifiers));
-        assert_eq!(view.detail.as_deref(), Some("row"));
+        assert_eq!(click(&mut frame, pos, primary, no_modifiers), (false, true));
+        assert_eq!(click(&mut frame, pos, primary, ctrl), (true, true));
+        assert_eq!(click(&mut frame, pos, primary, no_modifiers), (true, false));
+        assert_eq!(
+            click(&mut frame, pos, secondary, no_modifiers),
+            (true, false)
+        );
+        let (_, checkbox, _, _) = frame(vec![]);
+        assert!(checkbox.is_positive());
+        assert_eq!(
+            click(&mut frame, checkbox.center(), primary, no_modifiers),
+            (false, false)
+        );
+        assert_eq!(frame(vec![]).1, egui::Rect::NOTHING);
         assert_eq!(view.task_menu, Some(("row".into(), pos)));
     }
 

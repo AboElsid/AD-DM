@@ -9,7 +9,7 @@ use crate::{
     models::AppLanguage,
     ui::{
         arabic::tr,
-        theme::{ghost_button, gradient_button, paint_icon, with_alpha, Icon, Palette},
+        theme::{ghost_button, gradient_button, paint_icon, with_alpha, Palette},
     },
 };
 
@@ -92,7 +92,13 @@ impl CapturedDownloadDialog {
                             25.0,
                             with_alpha(p.accent, 24),
                         );
-                        paint_icon(ui.painter(), Icon::File, icon_rect.center(), 11.0, p.accent);
+                        paint_icon(
+                            ui.painter(),
+                            super::downloads_view::file_icon(&task),
+                            icon_rect.center(),
+                            11.0,
+                            p.accent,
+                        );
                         ui.with_layout(Layout::top_down(align), |ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             ui.label(RichText::new(&title).size(13.0).color(p.muted));
@@ -169,11 +175,14 @@ impl CapturedDownloadDialog {
                         readonly(ui, p, &task.url);
                     }
                     if self.failed {
-                        ui.label(tr(
-                            lang,
-                            "Could not save the download choice. Check the folder and try again.",
-                            "تعذّر حفظ اختيار التنزيل. تحقّق من المجلد وحاول مرة أخرى.",
-                        ));
+                        ui.colored_label(
+                            p.danger,
+                            tr(
+                                lang,
+                                "Could not save the download choice. Check the folder and try again.",
+                                "تعذّر حفظ اختيار التنزيل. تحقّق من المجلد وحاول مرة أخرى.",
+                            ),
+                        );
                     }
                     ui.add_space(4.0);
                     let opposite = if lang == AppLanguage::Arabic {
@@ -259,13 +268,13 @@ fn arabic_size(bytes: u64) -> String {
     let (divisor, unit) = match bytes {
         0..=1023 => (1, "بايت"),
         1024..=1048575 => (1024, "كيلوبايت"),
-        1048576..=1073741823 => (1048576, "ميغابايت"),
-        _ => (1073741824, "غيغابايت"),
+        1048576..=1073741823 => (1048576, "ميجابايت"),
+        _ => (1073741824, "جيجابايت"),
     };
     let amount = if divisor == 1 || bytes % divisor == 0 {
         (bytes / divisor).to_string()
     } else {
         format!("{:.1}", bytes as f64 / divisor as f64)
     };
-    tr(AppLanguage::Arabic, "", &format!("{amount} {unit}"))
+    crate::ui::arabic::shape_arabic(&format!("{amount} {unit}"))
 }

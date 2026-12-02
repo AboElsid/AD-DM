@@ -22,6 +22,7 @@ pub struct Palette {
     pub accent_btn: Color32,
     pub success: Color32,
     pub danger: Color32,
+    pub warning: Color32,
     pub nav_active: Color32,
 }
 
@@ -42,6 +43,7 @@ pub fn palette(theme: AppTheme) -> Palette {
             accent_btn: Color32::from_rgb(0, 110, 205),
             success: Color32::from_rgb(76, 194, 120),
             danger: Color32::from_rgb(240, 100, 100),
+            warning: Color32::from_rgb(240, 176, 72),
             nav_active: Color32::from_rgb(56, 56, 61),
         },
         // True black
@@ -59,6 +61,7 @@ pub fn palette(theme: AppTheme) -> Palette {
             accent_btn: Color32::from_rgb(176, 42, 49),
             success: Color32::from_rgb(76, 194, 120),
             danger: Color32::from_rgb(255, 110, 110),
+            warning: Color32::from_rgb(245, 178, 66),
             nav_active: Color32::from_rgb(40, 40, 40),
         },
         // Fluent light
@@ -76,6 +79,7 @@ pub fn palette(theme: AppTheme) -> Palette {
             accent_btn: Color32::from_rgb(0, 103, 192),
             success: Color32::from_rgb(15, 123, 15),
             danger: Color32::from_rgb(196, 43, 28),
+            warning: Color32::from_rgb(168, 98, 0),
             nav_active: Color32::from_rgb(222, 222, 226),
         },
     }
@@ -170,8 +174,19 @@ pub fn card_frame(p: Palette) -> Frame {
         .inner_margin(Margin::same(16.0))
 }
 
+/// Widen a fixed-size button when its (possibly Arabic) label is wider than the box.
+fn fit_label(ui: &egui::Ui, text: &str, font_size: f32, size: Vec2) -> Vec2 {
+    let width = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), FontId::proportional(font_size), Color32::WHITE)
+        .size()
+        .x;
+    Vec2::new(size.x.max(width + 28.0), size.y)
+}
+
 /// Primary action with a solid accent fill.
 pub fn gradient_button(ui: &mut egui::Ui, p: Palette, text: &str, size: Vec2) -> Response {
+    let size = fit_label(ui, text, 13.5, size);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
     let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered() || response.has_focus(), 0.12);
@@ -183,6 +198,7 @@ pub fn gradient_button(ui: &mut egui::Ui, p: Palette, text: &str, size: Vec2) ->
 
 /// Secondary action with a neutral fill.
 pub fn ghost_button(ui: &mut egui::Ui, p: Palette, text: &str, size: Vec2, enabled: bool) -> Response {
+    let size = fit_label(ui, text, 13.0, size);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
@@ -239,6 +255,11 @@ pub enum Icon {
     Video,
     Audio,
     File,
+    Download,
+    Document,
+    Archive,
+    Program,
+    Image,
     Pause,
     Clock,
     Grip,
@@ -281,6 +302,17 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: egui::Pos2, r: f32, co
             painter.circle_stroke(c, r, st);
             painter.line_segment([pt(0.0, -0.55), c], st);
             painter.line_segment([c, pt(0.4, 0.2)], st);
+        }
+        Icon::Download => {
+            painter.line_segment([pt(0.0, -0.95), pt(0.0, 0.25)], st);
+            painter.add(egui::Shape::line(
+                vec![pt(-0.55, -0.25), pt(0.0, 0.3), pt(0.55, -0.25)],
+                st,
+            ));
+            painter.add(egui::Shape::line(
+                vec![pt(-0.85, 0.7), pt(-0.85, 0.95), pt(0.85, 0.95), pt(0.85, 0.7)],
+                st,
+            ));
         }
         Icon::Grip => {
             for x in [-0.38, 0.38] {
@@ -341,6 +373,38 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: egui::Pos2, r: f32, co
             for (x, h) in [(-0.75_f32, 0.35_f32), (-0.25, 0.8), (0.25, 0.55), (0.75, 0.9)] {
                 painter.line_segment([pt(x, -h), pt(x, h)], bar);
             }
+        }
+        Icon::Document => {
+            painter.add(egui::Shape::closed_line(
+                vec![pt(-0.65, -0.95), pt(0.23, -0.95), pt(0.68, -0.45),
+                    pt(0.68, 0.95), pt(-0.65, 0.95)],
+                st,
+            ));
+            for y in [0.05, 0.48] {
+                painter.line_segment([pt(-0.33, y), pt(0.37, y)], st);
+            }
+        }
+        Icon::Archive => {
+            painter.rect_stroke(egui::Rect::from_min_max(pt(-0.77, -0.66), pt(0.77, 0.82)), 2.0, st);
+            painter.line_segment([pt(-0.94, -0.32), pt(0.94, -0.32)], st);
+            painter.line_segment([pt(-0.2, 0.03), pt(0.2, 0.03)], st);
+        }
+        Icon::Program => {
+            painter.rect_stroke(egui::Rect::from_min_max(pt(-0.90, -0.78), pt(0.90, 0.78)), 2.0, st);
+            painter.line_segment([pt(-0.90, -0.28), pt(0.90, -0.28)], st);
+            painter.add(egui::Shape::line(
+                vec![pt(-0.42, -0.01), pt(-0.15, 0.24), pt(-0.42, 0.49)],
+                st,
+            ));
+            painter.line_segment([pt(0.13, 0.49), pt(0.48, 0.49)], st);
+        }
+        Icon::Image => {
+            painter.rect_stroke(egui::Rect::from_min_max(pt(-0.93, -0.76), pt(0.93, 0.76)), 2.0, st);
+            painter.circle_filled(pt(0.42, -0.32), r * 0.15, color);
+            painter.add(egui::Shape::line(
+                vec![pt(-0.83, 0.54), pt(-0.31, -0.05), pt(0.15, 0.42), pt(0.42, 0.15), pt(0.83, 0.54)],
+                st,
+            ));
         }
         Icon::File => {
             painter.line_segment([pt(0.0, -0.9), pt(0.0, 0.3)], st);

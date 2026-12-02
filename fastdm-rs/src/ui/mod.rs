@@ -21,7 +21,7 @@ pub mod topbar;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Margin};
+use eframe::egui::{self, Margin, RichText};
 
 use crate::config::is_media_url;
 use crate::extension_detect::{detect_extensions, ExtensionReport};
@@ -30,7 +30,7 @@ use crate::models::{AppLanguage, AppSettings};
 use crate::ui::about_view::render_about_view;
 use crate::ui::downloads_view::{render_downloads_view, ComposerState, QueueView};
 use crate::ui::settings_view::render_settings_view;
-use crate::ui::theme::{apply_theme, palette};
+use crate::ui::theme::{apply_theme, palette, Palette};
 use crate::ui::topbar::render_titlebar;
 use extension_ui::render_extension_wizard;
 
@@ -58,6 +58,7 @@ pub struct AdDmApp {
     last_ext_check: Instant,
     show_ext_wizard: bool,
     ext_copied_flash: Option<Instant>,
+    settings_dirty: Option<Instant>,
     queue_view: QueueView,
     history: history_view::HistoryView,
     importer: link_import_ui::LinkImport,
@@ -111,6 +112,7 @@ impl AdDmApp {
             last_ext_check: Instant::now(),
             show_ext_wizard: false,
             ext_copied_flash: None,
+            settings_dirty: None,
             queue_view: QueueView::default(),
             history: history_view::HistoryView::default(),
             importer: link_import_ui::LinkImport::default(),
@@ -120,6 +122,13 @@ impl AdDmApp {
             tray,
             #[cfg(windows)]
             power_dialog: completion_ui::PowerDialog::default(),
+        }
+    }
+
+    /// Writes pending settings changes to disk immediately.
+    fn flush_settings(&mut self) {
+        if self.settings_dirty.take().is_some() {
+            self.manager.save_settings(self.settings.clone());
         }
     }
 
@@ -136,8 +145,10 @@ impl AdDmApp {
                 let t = txt.trim().to_string();
                 if t != self.last_clip && t.starts_with("http") && is_media_url(&t) {
                     self.last_clip = t.clone();
-                    self.composer.open_link(t);
-                    self.active_tab = NavTab::All;
+                    if !self.composer.is_editing() {
+                        self.composer.open_link(t);
+                        self.active_tab = NavTab::All;
+                    }
                 }
             }
         }
@@ -149,6 +160,9 @@ impl eframe::App for AdDmApp {
         #[cfg(windows)]
         if ctx.input(|input| input.viewport().close_requested()) {
             self.power_dialog.cancel(&self.manager);
+        }
+        if ctx.input(|input| input.viewport().close_requested()) {
+            self.flush_settings();
         }
         let show = self.manager.take_window_request();
         #[cfg(windows)]
@@ -216,6 +230,7 @@ impl eframe::App for AdDmApp {
         }
 
         let p = palette(self.settings.theme);
+        let busy = state.tasks.iter().any(|task| task.state == "running");
         let actions = render_titlebar(
             ctx,
             p,
@@ -225,6 +240,7 @@ impl eframe::App for AdDmApp {
                 .schedule
                 .enabled
                 .then(|| self.manager.schedule_open()),
+            busy,
         );
         if actions.open_folder {
             let _ = open_saved_path(std::path::Path::new(&state.download_dir), true);
@@ -242,7 +258,9 @@ impl eframe::App for AdDmApp {
             self.composer.open(self.settings.default_quality.clone());
         }
 
-        let side = ((ctx.available_rect().width() - 1440.0) / 2.0).max(0.0) + 18.0;
+        // A small proportional gutter keeps the workspace fluid: it grows with the
+        // window instead of stopping at a fixed maximum width.
+        let side = (ctx.available_rect().width() * 0.02).clamp(18.0, 48.0);
         let mut history_requeued = false;
         #[cfg(windows)]
         let mut apply_update = false;
@@ -284,7 +302,7 @@ impl eframe::App for AdDmApp {
                 NavTab::Settings => {
                     #[cfg(windows)]
                     let _runtime = self.rt_handle.enter();
-                    render_settings_view(
+                    if render_settings_view(
                         ctx,
                         ui,
                         p,
@@ -292,7 +310,9 @@ impl eframe::App for AdDmApp {
                         &self.manager,
                         &mut self.ext_report,
                         &mut self.show_ext_wizard,
-                    );
+                    ) {
+                        self.settings_dirty = Some(Instant::now());
+                    }
                 }
                 NavTab::About => {
                     let about = about_view::scroll_page(ui, |ui| {
@@ -322,11 +342,19 @@ impl eframe::App for AdDmApp {
             });
         #[cfg(windows)]
         if apply_update {
+            self.flush_settings();
             if let Some(tray) = &mut self.tray {
                 tray.quit();
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
+        }
+        if let Some(since) = self.settings_dirty {
+            let idle = since.elapsed() >= Duration::from_millis(400)
+                && !ctx.input(|input| input.pointer.any_down());
+            if idle || self.active_tab != NavTab::Settings {
+                self.flush_settings();
+            }
         }
         if history_requeued {
             self.active_tab = NavTab::All;
@@ -418,6 +446,108 @@ pub(super) fn reading_order(lang: AppLanguage) -> egui::Layout {
     } else {
         egui::Layout::left_to_right(egui::Align::Center)
     }
+}
+
+/// The title block that opens every page, so all tabs share one rhythm.
+pub(super) fn page_heading(
+    ui: &mut egui::Ui,
+    lang: AppLanguage,
+    p: Palette,
+    title: &str,
+    subtitle: &str,
+) {
+    let align = if lang == AppLanguage::Arabic {
+        egui::Align::Max
+    } else {
+        egui::Align::Min
+    };
+    reading_row(ui, lang, 48.0, true, |ui| {
+        ui.with_layout(egui::Layout::top_down(align), |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(RichText::new(title).size(25.0).strong().color(p.text));
+            if !subtitle.is_empty() {
+                ui.label(RichText::new(subtitle).size(12.5).color(p.muted));
+            }
+        });
+    });
+}
+
+/// Lay out two card columns side by side, ordered by the reading direction.
+///
+/// Both columns are top-aligned and receive half of the available width. The
+/// parent cursor is advanced once, below the taller column, so the caller can
+/// keep adding full-width content underneath.
+pub(super) fn columns(
+    ui: &mut egui::Ui,
+    lang: AppLanguage,
+    gap: f32,
+    body: impl FnOnce(&mut egui::Ui, &mut egui::Ui),
+) {
+    let area = ui.available_rect_before_wrap();
+    let width = ((area.width() - gap) * 0.5).max(120.0);
+    let align = if lang == AppLanguage::Arabic {
+        egui::Align::Max
+    } else {
+        egui::Align::Min
+    };
+    let (first_x, second_x) = if lang == AppLanguage::Arabic {
+        (area.right() - width, area.left())
+    } else {
+        (area.left(), area.left() + width + gap)
+    };
+    let first_rect = egui::Rect::from_min_size(
+        egui::pos2(first_x, area.top()),
+        egui::vec2(width, area.height()),
+    );
+    let second_rect = egui::Rect::from_min_size(
+        egui::pos2(second_x, area.top()),
+        egui::vec2(width, area.height()),
+    );
+    let mut first = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(first_rect)
+            .layout(egui::Layout::top_down(align)),
+    );
+    let mut second = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(second_rect)
+            .layout(egui::Layout::top_down(align)),
+    );
+    first.set_width(width);
+    second.set_width(width);
+    body(&mut first, &mut second);
+    let bottom = first
+        .min_rect()
+        .bottom()
+        .max(second.min_rect().bottom());
+    if bottom.is_finite() {
+        ui.advance_cursor_after_rect(egui::Rect::from_min_max(
+            area.min,
+            egui::pos2(area.right(), bottom),
+        ));
+    }
+}
+
+/// Draw a soft radial glow behind a point. Used sparingly for hero surfaces.
+///
+/// A triangle fan with per-vertex colour gives a smooth falloff, so the bloom
+/// has no visible rings and needs no heavy post-processing.
+pub(super) fn glow(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: egui::Color32) {
+    use std::f32::consts::TAU;
+    let segments = 48;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, crate::ui::theme::with_alpha(color, 26));
+    for index in 0..=segments {
+        let angle = index as f32 / segments as f32 * TAU;
+        mesh.colored_vertex(
+            center + egui::vec2(angle.cos(), angle.sin()) * radius,
+            crate::ui::theme::with_alpha(color, 0),
+        );
+    }
+    for index in 0..segments {
+        mesh.add_triangle(0, 1 + index as u32, 2 + index as u32);
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 pub(super) fn open_saved_path(path: &std::path::Path, folder: bool) -> anyhow::Result<()> {

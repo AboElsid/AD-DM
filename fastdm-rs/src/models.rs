@@ -206,6 +206,8 @@ pub struct DownloadTask {
     pub resume_validator: String,
     #[serde(default)]
     pub resume_total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_size_bytes: Option<u64>,
     #[serde(default)]
     pub file_path: String,
     #[serde(default = "legacy_partial_default")]

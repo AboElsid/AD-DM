@@ -73,7 +73,7 @@ impl LinkImport {
                         ImportError::Large => tr(
                             lang,
                             "Each link file must be 2 MB or smaller.",
-                            "يجب ألا يتجاوز حجم كل ملف روابط ٢ ميغابايت.",
+                            "يجب ألا يتجاوز حجم كل ملف روابط ٢ ميجابايت.",
                         ),
                         ImportError::InvalidText => tr(
                             lang,

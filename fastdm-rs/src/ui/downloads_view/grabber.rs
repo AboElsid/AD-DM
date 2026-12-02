@@ -12,6 +12,9 @@ use crate::site_grabber::{self, ScanError, ScanResult};
 use crate::ui::arabic::tr;
 use crate::ui::theme::{ghost_button, Palette};
 
+/// Extension filter, pattern, minimum KiB, maximum KiB.
+type FilterKey = (String, String, u64, u64);
+
 struct ScanJob {
     task: tokio::task::JoinHandle<()>,
     result: oneshot::Receiver<Result<ScanResult, ScanError>>,
@@ -29,6 +32,10 @@ pub struct SiteGrabber {
     result: Option<ScanResult>,
     error: Option<ScanError>,
     job: Option<ScanJob>,
+    /// Filters the cached `filtered` list was computed for; `None` forces a recompute.
+    filter_key: Option<FilterKey>,
+    filtered: Vec<usize>,
+    pattern_invalid: bool,
 }
 
 impl SiteGrabber {
@@ -51,6 +58,7 @@ impl SiteGrabber {
             match job.result.try_recv() {
                 Ok(Ok(result)) => {
                     self.result = Some(result);
+                    self.filter_key = None;
                     self.job = None;
                 }
                 Ok(Err(error)) => {
@@ -69,6 +77,7 @@ impl SiteGrabber {
 
         let mut open = true;
         let mut added = false;
+        let width = (ctx.screen_rect().width() - 64.0).clamp(280.0, 550.0);
         egui::Window::new(tr(lang, "Site grabber", "التقاط روابط الموقع"))
             .id(egui::Id::new("site_grabber"))
             .open(&mut open)
@@ -82,11 +91,13 @@ impl SiteGrabber {
                     .inner_margin(egui::Margin::same(16.0)),
             )
             .show(ctx, |ui| {
-                ui.set_width(550.0);
+                ui.set_width(width);
                 ui.label(tr(lang, "Page URL", "رابط الصفحة"));
-                ui.horizontal(|ui| {
-                    let input =
-                        ui.add(egui::TextEdit::singleline(&mut self.url).desired_width(414.0));
+                super::super::reading_row(ui, lang, 32.0, false, |ui| {
+                    let input = ui.add(
+                        egui::TextEdit::singleline(&mut self.url)
+                            .desired_width((width - 124.0).max(100.0)),
+                    );
                     if self.job.is_some() {
                         if ghost_button(
                             ui,
@@ -117,7 +128,7 @@ impl SiteGrabber {
                     }
                 });
                 if self.job.is_some() {
-                    ui.horizontal(|ui| {
+                    super::super::reading_row(ui, lang, 24.0, false, |ui| {
                         ui.spinner();
                         ui.label(tr(
                             lang,
@@ -130,7 +141,7 @@ impl SiteGrabber {
                     ui.colored_label(p.danger, error_text(lang, error));
                 }
                 if self.result.is_some() {
-                    added = self.show_results(ui, p, lang, manager, rt);
+                    added = self.show_results(ui, p, lang, manager, rt, width);
                 }
             });
         if !open {
@@ -150,6 +161,8 @@ impl SiteGrabber {
         self.job = Some(ScanJob { task, result });
         self.error = None;
         self.result = None;
+        self.filter_key = None;
+        self.filtered.clear();
         self.selected.clear();
     }
 
@@ -159,6 +172,50 @@ impl SiteGrabber {
         }
     }
 
+    /// Rebuilds the visible file list. The regex is compiled here, once per filter
+    /// change, instead of on every frame.
+    fn recompute_filter(&mut self) {
+        let Some(result) = &self.result else {
+            self.filtered.clear();
+            return;
+        };
+        let extensions = self
+            .extension_filter
+            .split(|ch: char| ch.is_whitespace() || ch == ',')
+            .map(|ext| ext.trim_start_matches('.').to_ascii_lowercase())
+            .filter(|ext| !ext.is_empty())
+            .collect::<HashSet<_>>();
+        let pattern_text = self.pattern.trim();
+        let pattern = if pattern_text.is_empty() {
+            None
+        } else {
+            match regex::Regex::new(pattern_text) {
+                Ok(pattern) => Some(pattern),
+                Err(_) => {
+                    self.pattern_invalid = true;
+                    self.filtered.clear();
+                    return;
+                }
+            }
+        };
+        self.pattern_invalid = false;
+        self.filtered = result
+            .files
+            .iter()
+            .enumerate()
+            .filter_map(|(index, file)| {
+                site_grabber::matches_filter(
+                    file,
+                    &extensions,
+                    self.min_kib.saturating_mul(1024),
+                    self.max_kib.saturating_mul(1024),
+                    pattern.as_ref(),
+                )
+                .then_some(index)
+            })
+            .collect();
+    }
+
     fn show_results(
         &mut self,
         ui: &mut egui::Ui,
@@ -166,8 +223,8 @@ impl SiteGrabber {
         lang: AppLanguage,
         manager: &Arc<DownloadManager>,
         rt: &Handle,
+        width: f32,
     ) -> bool {
-        let result = self.result.as_ref().expect("scan results");
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.add(
@@ -176,7 +233,7 @@ impl SiteGrabber {
                     .hint_text(tr(
                         lang,
                         "Extensions, e.g. pdf, zip",
-                        "امتدادات الملفات، مثل ملفات المستندات والأرشيف",
+                        "الامتدادات، مثل: pdf, zip",
                     )),
             );
             ui.add(
@@ -197,46 +254,40 @@ impl SiteGrabber {
                     .color(p.muted),
             );
         });
-        let extensions = self
-            .extension_filter
-            .split(|ch: char| ch.is_whitespace() || ch == ',')
-            .map(|ext| ext.trim_start_matches('.').to_ascii_lowercase())
-            .filter(|ext| !ext.is_empty())
-            .collect::<HashSet<_>>();
-        let pattern = if self.pattern.trim().is_empty() {
-            None
-        } else {
-            match regex::Regex::new(self.pattern.trim()) {
-                Ok(pattern) => Some(pattern),
-                Err(_) => {
-                    ui.colored_label(
-                        p.danger,
-                        tr(
-                            lang,
-                            "Invalid regular expression.",
-                            "التعبير النمطي غير صالح.",
-                        ),
-                    );
-                    return false;
-                }
-            }
-        };
-        let filtered: Vec<_> = result
-            .files
-            .iter()
-            .enumerate()
-            .filter_map(|(index, file)| {
-                site_grabber::matches_filter(
-                    file,
-                    &extensions,
-                    self.min_kib * 1024,
-                    self.max_kib * 1024,
-                    pattern.as_ref(),
-                )
-                .then_some(index)
-            })
-            .collect();
-        ui.horizontal(|ui| {
+        if self.max_kib != 0 && self.max_kib < self.min_kib {
+            ui.colored_label(
+                p.danger,
+                tr(
+                    lang,
+                    "Maximum size must be larger than the minimum.",
+                    "يجب أن يكون الحد الأقصى أكبر من الحد الأدنى.",
+                ),
+            );
+        }
+
+        let key: FilterKey = (
+            self.extension_filter.clone(),
+            self.pattern.clone(),
+            self.min_kib,
+            self.max_kib,
+        );
+        if self.filter_key.as_ref() != Some(&key) {
+            self.recompute_filter();
+            self.filter_key = Some(key);
+        }
+        if self.pattern_invalid {
+            ui.colored_label(
+                p.danger,
+                tr(
+                    lang,
+                    "Invalid regular expression.",
+                    "التعبير النمطي غير صالح.",
+                ),
+            );
+            return false;
+        }
+        let filtered = self.filtered.clone();
+        super::super::reading_row(ui, lang, 28.0, false, |ui| {
             if ui.button(tr(lang, "Select all", "تحديد الكل")).clicked() {
                 self.selected.extend(filtered.iter().copied());
             }
@@ -247,6 +298,9 @@ impl SiteGrabber {
                 self.selected.clear();
             }
         });
+        let Some(result) = self.result.as_ref() else {
+            return false;
+        };
         if filtered.is_empty() {
             ui.label(tr(
                 lang,
@@ -254,15 +308,18 @@ impl SiteGrabber {
                 "لا توجد ملفات مرتبطة مطابقة.",
             ));
         } else {
+            let name_width = (width - 150.0).max(100.0);
             egui::ScrollArea::vertical()
                 .id_salt("site_files")
                 .max_height(245.0)
                 .show_rows(ui, 26.0, filtered.len(), |ui, rows| {
                     for row in rows {
                         let index = filtered[row];
-                        let file = &result.files[index];
+                        let Some(file) = result.files.get(index) else {
+                            continue;
+                        };
                         ui.push_id(index, |ui| {
-                            ui.horizontal(|ui| {
+                            super::super::reading_row(ui, lang, 24.0, false, |ui| {
                                 let mut selected = self.selected.contains(&index);
                                 if ui.checkbox(&mut selected, "").changed() {
                                     if selected {
@@ -272,8 +329,8 @@ impl SiteGrabber {
                                     }
                                 }
                                 ui.add_sized(
-                                    [346.0, 24.0],
-                                    egui::Label::new(&file.name).truncate(),
+                                    [name_width, 24.0],
+                                    egui::Label::new(super::display_title(&file.name)).truncate(),
                                 )
                                 .on_hover_text(file.url.as_str());
                                 ui.label(file.bytes.map(format_bytes).unwrap_or_else(|| {
@@ -325,7 +382,7 @@ fn error_text(lang: AppLanguage, error: ScanError) -> String {
         ScanError::PageTooLarge => tr(
             lang,
             "The page exceeds 4 MB.",
-            "يتجاوز حجم الصفحة ٤ ميغابايت.",
+            "يتجاوز حجم الصفحة ٤ ميجابايت.",
         ),
     }
 }

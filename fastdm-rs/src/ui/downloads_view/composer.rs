@@ -41,6 +41,11 @@ impl ComposerState {
         self.open
     }
 
+    /// True while the dialog is open with text the person has typed or pasted.
+    pub(crate) fn is_editing(&self) -> bool {
+        self.open && !self.input.trim().is_empty()
+    }
+
     pub fn open(&mut self, quality: String) {
         if !self.open && self.input.is_empty() {
             self.quality = quality;
@@ -158,7 +163,9 @@ impl ComposerState {
                     } else {
                         links.len() == 1 && !self.input.trim().contains(['\r', '\n'])
                     };
-                    if !valid && !self.input.trim().is_empty() {
+                    // Stay quiet while a link is still being typed.
+                    let typing = response.has_focus() && !self.input.contains('.');
+                    if !valid && !self.input.trim().is_empty() && !typing {
                         ui.colored_label(
                             p.danger,
                             tr(
@@ -238,6 +245,15 @@ impl ComposerState {
                             }
                         });
                 });
+                ui.label(
+                    RichText::new(tr(
+                        lang,
+                        "If this quality is unavailable, the closest one is used.",
+                        "إن لم تتوفر هذه الجودة تُستخدم أقرب جودة متاحة.",
+                    ))
+                    .small()
+                    .color(p.muted),
+                );
                 ui.checkbox(
                     &mut self.subtitles,
                     tr(

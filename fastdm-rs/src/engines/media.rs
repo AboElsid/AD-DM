@@ -315,6 +315,7 @@ pub async fn run_media(
         last_error
     }));
 
+    let mut saved_paths = std::collections::HashSet::new();
     if let Some(stdout) = child.stdout.take() {
         let mut reader = BufReader::new(stdout).lines();
         loop {
@@ -339,6 +340,9 @@ pub async fn run_media(
                 }
             } else if let Some(fp) = line.strip_prefix("FASTDM_FILE:") {
                 let path_str = fp.trim().to_string();
+                if !path_str.is_empty() {
+                    saved_paths.insert(path_str.clone());
+                }
                 manager.update_task(&task_id, |t| {
                     t.file_path = path_str;
                 });
@@ -397,9 +401,19 @@ pub async fn run_media(
 
     match result {
         Ok(status) if status.success() => {
+            // A playlist may produce several files. Only report a total when
+            // all outputs reported by yt-dlp can be measured.
+            let mut final_size = (!saved_paths.is_empty()).then_some(0_u64);
+            for path in saved_paths {
+                let size = tokio::fs::metadata(path).await.ok()
+                    .filter(|metadata| metadata.is_file())
+                    .map(|metadata| metadata.len());
+                final_size = final_size.zip(size).and_then(|(total, size)| total.checked_add(size));
+            }
             manager.update_task(&task_id, |t| {
                 t.state = "done".into();
                 t.progress = 1.0;
+                t.final_size_bytes = final_size;
                 t.status = "Completed  •  Saved to folder".into();
             });
         }

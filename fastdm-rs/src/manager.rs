@@ -506,8 +506,8 @@ impl DownloadManager {
         if settings.confirm_browser_downloads {
             task.state = AWAITING_CONFIRMATION.into();
             task.status = "Awaiting confirmation".into();
-            task.resume_total = response.content_length();
         }
+        task.resume_total = response.content_length();
         let directory = std::path::Path::new(&task.save_dir);
         tokio::fs::create_dir_all(directory).await?;
         let probe = directory.join(format!(".{}.addm-check", task.id));
@@ -679,6 +679,7 @@ impl DownloadManager {
             automatic_refreshes: 0,
             resume_validator: String::new(),
             resume_total: None,
+            final_size_bytes: None,
             file_path: String::new(),
             legacy_partial: false,
             speed_limit_kib: 0,
@@ -951,6 +952,9 @@ mod tests {
         assert!(notices[0].popup);
         assert_eq!(notices[0].file, Some(chosen.join("start.bin")));
         assert!(manager.take_download_notices().is_empty());
+        let queue = manager.queue_state();
+        let completed = queue.tasks.iter().find(|task| task.id == ids[2]).unwrap();
+        assert_eq!(completed.final_size_bytes, Some(9));
         assert!(!folder.join("later.bin").exists());
         assert!(!folder.join("cancel.bin").exists());
         assert!(manager.pending_captured_download().is_none());
