@@ -1,4 +1,5 @@
 const BRIDGE_URL = "http://127.0.0.1:47890";
+importScripts("download-capture.js");
 
 let lastHelloAt = 0;
 
@@ -394,27 +395,6 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg.type === "FASTDM_DIRECT_DOWNLOAD_LINK") {
-    const url = pageKey(msg.url);
-    const page = pageKey(sender.url);
-    if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !sender.tab || sender.tab.incognito
-        || !url || !page || new URL(url).origin === BRIDGE_URL) return;
-    (async () => {
-      const { captureDownloads } = await chrome.storage.local.get({ captureDownloads: true });
-      if (!captureDownloads) return { ok: false };
-      const referer = !msg.omitReferer && new URL(url).origin === new URL(page).origin ? page : undefined;
-      const response = await fetch(`${BRIDGE_URL}/api/direct-download-link`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, referer, filename: msg.filename, explicit: msg.explicit === true }),
-        signal: AbortSignal.timeout(6500)
-      });
-      if (!response.ok) return { ok: false };
-      const receipt = await response.json();
-      return { ok: receipt.status === "accepted" && Boolean(receipt.id) };
-    })().then(sendResponse, () => sendResponse({ ok: false }));
-    return true;
-  }
   if (msg.type === "FASTDM_MEDIA_RESOLUTIONS") {
     const url = pageKey(msg.url);
     const referer = pageKey(sender.url);

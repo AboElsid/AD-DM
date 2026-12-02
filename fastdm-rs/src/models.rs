@@ -180,6 +180,10 @@ pub struct DownloadTask {
     pub speed_bytes_per_sec: Option<u64>,
     #[serde(skip)]
     pub eta_seconds: Option<u64>,
+    #[serde(skip)]
+    pub transferred_bytes: Option<u64>,
+    #[serde(skip)]
+    pub transfer_total_bytes: Option<u64>,
     pub status: String,
     pub save_dir: String,
     #[serde(default = "default_mode")]

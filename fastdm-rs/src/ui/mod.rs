@@ -7,6 +7,8 @@ mod history_view;
 mod link_import_ui;
 mod notifications_ui;
 #[cfg(windows)]
+mod update_notice;
+#[cfg(windows)]
 mod native_drop;
 #[cfg(windows)]
 mod tray;
@@ -51,6 +53,8 @@ pub struct AdDmApp {
     download_notices: notifications_ui::DownloadNotices,
     #[cfg(windows)]
     app_updater: crate::app_update::Updater,
+    #[cfg(windows)]
+    update_notice: update_notice::UpdateNotice,
     active_tab: NavTab,
     last_clip: String,
     last_clip_check: Instant,
@@ -105,6 +109,8 @@ impl AdDmApp {
             download_notices: Default::default(),
             #[cfg(windows)]
             app_updater,
+            #[cfg(windows)]
+            update_notice: Default::default(),
             active_tab: NavTab::All,
             last_clip: String::new(),
             last_clip_check: Instant::now(),
@@ -169,6 +175,12 @@ impl eframe::App for AdDmApp {
         if let Some(tray) = &mut self.tray {
             tray.attach_window(frame, ctx);
             if tray.process(ctx, show, self.settings.start_minimized_to_tray) {
+                self.queue_view.progress_windows.show_in_background(
+                    ctx,
+                    &self.settings,
+                    &self.manager,
+                    &self.rt_handle,
+                );
                 ctx.request_repaint_after(Duration::from_millis(300));
                 return;
             }
@@ -416,10 +428,29 @@ impl eframe::App for AdDmApp {
                 self.active_tab = NavTab::All;
                 self.queue_view.show_added(Some(id));
             }
+            #[cfg(windows)]
+            {
+                let status = self.app_updater.status();
+                if self.active_tab == NavTab::About {
+                    self.update_notice.hide(status);
+                } else if !self.download_notices.has_completion()
+                    && self.update_notice.show(ctx, p, self.settings.language, status)
+                {
+                    self.active_tab = NavTab::About;
+                }
+            }
         }
         #[cfg(windows)]
         self.power_dialog
             .show(ctx, self.settings.language, &self.manager);
+        self.queue_view.progress_windows.show(
+            ctx,
+            p,
+            self.settings.language,
+            &state.tasks,
+            &self.manager,
+            &self.rt_handle,
+        );
     }
 }
 
@@ -526,28 +557,6 @@ pub(super) fn columns(
             egui::pos2(area.right(), bottom),
         ));
     }
-}
-
-/// Draw a soft radial glow behind a point. Used sparingly for hero surfaces.
-///
-/// A triangle fan with per-vertex colour gives a smooth falloff, so the bloom
-/// has no visible rings and needs no heavy post-processing.
-pub(super) fn glow(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: egui::Color32) {
-    use std::f32::consts::TAU;
-    let segments = 48;
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(center, crate::ui::theme::with_alpha(color, 26));
-    for index in 0..=segments {
-        let angle = index as f32 / segments as f32 * TAU;
-        mesh.colored_vertex(
-            center + egui::vec2(angle.cos(), angle.sin()) * radius,
-            crate::ui::theme::with_alpha(color, 0),
-        );
-    }
-    for index in 0..segments {
-        mesh.add_triangle(0, 1 + index as u32, 2 + index as u32);
-    }
-    painter.add(egui::Shape::mesh(mesh));
 }
 
 pub(super) fn open_saved_path(path: &std::path::Path, folder: bool) -> anyhow::Result<()> {

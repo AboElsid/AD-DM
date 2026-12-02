@@ -500,6 +500,7 @@ impl DownloadManager {
         self: &Arc<Self>,
         request: DownloadRequest,
         response: reqwest::Response,
+        size_hint: Option<u64>,
     ) -> std::io::Result<String> {
         let settings = self.get_settings();
         let mut task = self.make_task(request, &settings);
@@ -508,6 +509,7 @@ impl DownloadManager {
             task.status = "Awaiting confirmation".into();
         }
         task.resume_total = response.content_length();
+        task.transfer_total_bytes = task.resume_total.or(size_hint);
         let directory = std::path::Path::new(&task.save_dir);
         tokio::fs::create_dir_all(directory).await?;
         let probe = directory.join(format!(".{}.addm-check", task.id));
@@ -665,6 +667,8 @@ impl DownloadManager {
             progress: 0.0,
             speed_bytes_per_sec: None,
             eta_seconds: None,
+            transferred_bytes: None,
+            transfer_total_bytes: None,
             status: if req.requires_browser_session { crate::browser_session::SESSION_NEEDED } else { "Queued" }.into(),
             save_dir,
             mode: req.mode,
@@ -917,7 +921,7 @@ mod tests {
                 ..Default::default()
             };
             let response = client.get(&url).send().await.unwrap();
-            ids.push(manager.enqueue_captured_download(request, response).await.unwrap());
+            ids.push(manager.enqueue_captured_download(request, response, None).await.unwrap());
         }
         assert!(manager.queue_state().tasks.is_empty());
         assert!(manager.take_window_request());

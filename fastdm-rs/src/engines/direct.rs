@@ -323,15 +323,20 @@ pub async fn run_direct(
                     let speed = (session_bytes as f64 / elapsed) as u64;
                     manager.update_task(&task_id, |t| {
                         t.speed_bytes_per_sec = Some(speed);
-                        t.eta_seconds = (total_size > 0 && speed > 0)
-                            .then(|| total_size.saturating_sub(downloaded) / speed);
-                        if total_size > 0 {
-                            t.progress = (downloaded as f64 / total_size as f64).clamp(0.0, 1.0);
-                            let eta = (total_size.saturating_sub(downloaded)) / speed.max(1);
+                        t.transferred_bytes = Some(downloaded);
+                        let display_total = (total_size > 0)
+                            .then_some(total_size)
+                            .or(task.transfer_total_bytes.filter(|size| downloaded <= *size));
+                        t.transfer_total_bytes = display_total;
+                        t.eta_seconds = display_total.filter(|_| speed > 0)
+                            .map(|size| size.saturating_sub(downloaded) / speed);
+                        if let Some(display_total) = display_total {
+                            t.progress = (downloaded as f64 / display_total as f64).clamp(0.0, 0.999);
+                            let eta = display_total.saturating_sub(downloaded) / speed.max(1);
                             t.status = format!(
                                 "{} / {}  •  {}/s  •  ETA {}s",
                                 format_bytes(downloaded),
-                                format_bytes(total_size),
+                                format_bytes(display_total),
                                 format_bytes(speed),
                                 eta
                             );
@@ -439,7 +444,7 @@ mod rate_tests {
     }
 }
 
-fn parse_content_range(range: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn parse_content_range(range: &str) -> Option<(u64, u64, u64)> {
     let (span, total) = range.strip_prefix("bytes ")?.split_once('/')?;
     let (start, end) = span.split_once('-')?;
     Some((start.parse().ok()?, end.parse().ok()?, total.parse().ok()?))

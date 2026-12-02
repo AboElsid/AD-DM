@@ -11,6 +11,10 @@ use crate::ui::theme::{ghost_button, gradient_button, paint_icon, with_alpha, Ic
 
 mod composer;
 mod grabber;
+mod progress_chrome;
+mod progress_panel;
+pub(super) mod progress_window;
+mod task_action;
 mod task_row;
 
 pub use composer::ComposerState;
@@ -58,6 +62,7 @@ pub struct QueueView {
     query: String,
     selected: HashSet<String>,
     detail: Option<String>,
+    pub(super) progress_windows: progress_window::ProgressWindows,
     task_menu: Option<(String, egui::Pos2)>,
     pub(super) actions_blocked: bool,
     grabber: grabber::SiteGrabber,

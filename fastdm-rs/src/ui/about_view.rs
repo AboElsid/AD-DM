@@ -2,7 +2,7 @@ use eframe::egui::{self, Align, Layout, Margin, RichText};
 
 use crate::models::AppLanguage;
 use crate::ui::arabic::tr;
-use crate::ui::theme::{card_frame, paint_icon, paint_logo, with_alpha, Icon, Palette};
+use crate::ui::theme::{card_frame, Palette};
 
 pub(super) fn scroll_page<R>(
     ui: &mut egui::Ui,
@@ -25,16 +25,14 @@ pub(super) fn render_about_view(
     let restart = about_hero(ui, p, lang, updates);
     let wide = ui.available_width() >= 940.0;
     if wide {
-        // Two independent stacks rather than strict rows: cards keep their
-        // natural height, so a tall card never leaves a hole beside a short
-        // one in the middle of the page.
-        super::columns(ui, lang, 16.0, |left, right| {
-            privacy_card(left, p, lang);
-            left.add_space(10.0);
-            shortcuts_card(left, p, lang);
-            stack_card(right, p, lang);
-            right.add_space(10.0);
-            build_card(right, p, lang);
+        super::columns(ui, lang, 12.0, |first, second| {
+            privacy_card(first, p, lang);
+            stack_card(second, p, lang);
+        });
+        ui.add_space(12.0);
+        super::columns(ui, lang, 12.0, |first, second| {
+            shortcuts_card(first, p, lang);
+            build_card(second, p, lang);
         });
     } else {
         privacy_card(ui, p, lang);
@@ -48,30 +46,20 @@ pub(super) fn render_about_view(
     restart
 }
 
-fn card_title(ui: &mut egui::Ui, p: Palette, lang: AppLanguage, icon: Icon, title: &str) {
+fn section_title(ui: &mut egui::Ui, p: Palette, lang: AppLanguage, title: &str) {
     super::reading_row(ui, lang, 24.0, false, |ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(18.0), egui::Sense::hover());
-        ui.painter()
-            .rect_filled(rect, 5.0, with_alpha(p.accent, 26));
-        paint_icon(ui.painter(), icon, rect.center(), 5.5, p.accent);
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(title)
-                .size(15.5)
-                .strong()
-                .color(p.text),
-        );
+        ui.label(RichText::new(title).size(16.0).strong().color(p.text));
     });
 }
 
 fn privacy_card(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
     card_frame(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        card_title(
+        ui.set_min_height(136.0);
+        section_title(
             ui,
             p,
             lang,
-            Icon::Check,
             &tr(lang, "Privacy & Security", "الخصوصية والأمان"),
         );
         ui.add_space(8.0);
@@ -91,8 +79,7 @@ fn privacy_card(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
             ),
         ] {
             super::reading_row(ui, lang, 20.0, true, |ui| {
-                let (dot, _) = ui.allocate_exact_size(egui::Vec2::splat(14.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 3.0, p.success);
+                ui.label(RichText::new("•").color(p.muted));
                 ui.add(
                     egui::Label::new(RichText::new(tr(lang, en, ar)).size(13.0).color(p.text))
                         .wrap(),
@@ -105,30 +92,14 @@ fn privacy_card(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
 fn stack_card(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
     card_frame(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        card_title(
-            ui,
-            p,
-            lang,
-            Icon::Program,
-            &tr(lang, "Core Stack", "التقنيات المستخدمة"),
-        );
+        ui.set_min_height(136.0);
+        section_title(ui, p, lang, &tr(lang, "Core Stack", "التقنيات المستخدمة"));
         ui.add_space(10.0);
-        super::reading_row(ui, lang, 28.0, true, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-            for technology in ["Rust", "eframe / egui", "Tokio", "Axum", "yt-dlp", "FFmpeg"] {
-                egui::Frame::none()
-                    .fill(p.card_hover)
-                    .rounding(6.0)
-                    .inner_margin(Margin::symmetric(9.0, 4.0))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(technology)
-                                .monospace()
-                                .size(12.0)
-                                .color(p.text),
-                        );
-                    });
-            }
+        super::reading_row(ui, lang, 24.0, true, |ui| {
+            ui.label(
+                RichText::new("Rust · eframe / egui · Tokio · Axum · yt-dlp · FFmpeg")
+                    .color(p.text),
+            );
         });
         ui.add_space(8.0);
         super::reading_row(ui, lang, 18.0, true, |ui| {
@@ -148,13 +119,8 @@ fn stack_card(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
 fn shortcuts_card(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
     card_frame(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        card_title(
-            ui,
-            p,
-            lang,
-            Icon::Bolt,
-            &tr(lang, "Shortcuts", "الاختصارات"),
-        );
+        ui.set_min_height(220.0);
+        section_title(ui, p, lang, &tr(lang, "Shortcuts", "الاختصارات"));
         ui.add_space(6.0);
         let items: [(&[&str], &str, &str); 6] = [
             (&["Ctrl", "N"], "New download", "تنزيل جديد"),
@@ -165,60 +131,16 @@ fn shortcuts_card(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
             (&["Ctrl", "C"], "Copy link", "نسخ الرابط"),
         ];
         for (index, (keys, en, ar)) in items.iter().enumerate() {
-            if index > 0 {
-                let r = ui.available_rect_before_wrap();
-                ui.painter().hline(
-                    r.x_range(),
-                    r.top() + 2.0,
-                    egui::Stroke::new(1.0_f32, with_alpha(p.card_border, 140)),
-                );
-                ui.add_space(4.0);
-            }
-            super::reading_row(ui, lang, 26.0, false, |ui| {
-                ui.label(RichText::new(tr(lang, en, ar)).size(12.5).color(p.text));
-                let trailing = if lang == AppLanguage::Arabic {
-                    egui::Layout::left_to_right(egui::Align::Center)
-                } else {
-                    egui::Layout::right_to_left(egui::Align::Center)
-                };
-                ui.with_layout(trailing, |ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for key in keys.iter().rev() {
-                        keycap(ui, p, key);
-                    }
-                });
-            });
-            ui.add_space(4.0);
+            info_row(ui, p, lang, index, tr(lang, en, ar), &keys.join(" + "));
         }
     });
-}
-
-fn keycap(ui: &mut egui::Ui, p: Palette, label: &str) {
-    egui::Frame::none()
-        .fill(p.input_bg)
-        .stroke(egui::Stroke::new(1.0_f32, with_alpha(p.card_border, 170)))
-        .rounding(5.0)
-        .inner_margin(Margin::symmetric(6.0, 2.0))
-        .show(ui, |ui| {
-            ui.label(
-                RichText::new(label)
-                    .monospace()
-                    .size(10.5)
-                    .color(p.muted),
-            );
-        });
 }
 
 fn build_card(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
     card_frame(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        card_title(
-            ui,
-            p,
-            lang,
-            Icon::Info,
-            &tr(lang, "Build & system", "البناء والنظام"),
-        );
+        ui.set_min_height(220.0);
+        section_title(ui, p, lang, &tr(lang, "Build & system", "البناء والنظام"));
         ui.add_space(6.0);
         let platform = match std::env::consts::OS {
             "windows" => "Windows",
@@ -226,46 +148,46 @@ fn build_card(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
             "linux" => "Linux",
             other => other,
         };
-        let rows = [
-            (
-                tr(lang, "Version", "الإصدار"),
-                env!("CARGO_PKG_VERSION").to_string(),
-            ),
-            (tr(lang, "Platform", "النظام"), platform.to_string()),
-            (
-                tr(lang, "Architecture", "المعمارية"),
-                std::env::consts::ARCH.to_string(),
-            ),
-            (tr(lang, "Interface", "الواجهة"), "egui 0.29".to_string()),
-        ];
-        for (index, (label, value)) in rows.iter().enumerate() {
-            if index > 0 {
-                let r = ui.available_rect_before_wrap();
-                ui.painter().hline(
-                    r.x_range(),
-                    r.top() + 2.0,
-                    egui::Stroke::new(1.0_f32, with_alpha(p.card_border, 140)),
-                );
-                ui.add_space(4.0);
-            }
-            super::reading_row(ui, lang, 26.0, false, |ui| {
-                ui.label(RichText::new(label).size(12.5).color(p.muted));
-                let trailing = if lang == AppLanguage::Arabic {
-                    egui::Layout::left_to_right(egui::Align::Center)
-                } else {
-                    egui::Layout::right_to_left(egui::Align::Center)
-                };
-                ui.with_layout(trailing, |ui| {
-                    ui.label(
-                        RichText::new(value)
-                            .monospace()
-                            .size(11.5)
-                            .color(p.text),
-                    );
-                });
-            });
-            ui.add_space(4.0);
+        for (index, (en, ar, value)) in [
+            ("Platform", "النظام", platform),
+            ("Architecture", "المعمارية", std::env::consts::ARCH),
+            ("Interface", "الواجهة", "egui 0.29"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            info_row(ui, p, lang, index, tr(lang, en, ar), value);
         }
+    });
+}
+
+fn info_row(
+    ui: &mut egui::Ui,
+    p: Palette,
+    lang: AppLanguage,
+    index: usize,
+    label: String,
+    value: &str,
+) {
+    ui.spacing_mut().item_spacing.y = 2.0;
+    if index > 0 {
+        let rect = ui.available_rect_before_wrap();
+        ui.painter().hline(
+            rect.x_range(),
+            rect.top(),
+            egui::Stroke::new(1.0_f32, p.card_border),
+        );
+    }
+    super::reading_row(ui, lang, 29.0, false, |ui| {
+        ui.label(RichText::new(label).color(p.text));
+        let trailing = if lang == AppLanguage::Arabic {
+            Layout::left_to_right(Align::Center)
+        } else {
+            Layout::right_to_left(Align::Center)
+        };
+        ui.with_layout(trailing, |ui| {
+            ui.label(RichText::new(value).monospace().color(p.muted));
+        });
     });
 }
 
@@ -276,25 +198,11 @@ fn about_hero<R>(
     updates: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     card_frame(p)
-        .inner_margin(Margin::symmetric(22.0, 16.0))
+        .inner_margin(Margin::symmetric(18.0, 14.0))
         .show(ui, |ui| {
             let width = ui.available_width();
             ui.set_width(width);
-            // A soft accent bloom behind the mark gives the identity a focal point
-            // without adding another surface or image asset.
             let rtl = lang == AppLanguage::Arabic;
-            let rect = ui.max_rect();
-            let logo_x = if rtl {
-                rect.right() - 34.0
-            } else {
-                rect.left() + 34.0
-            };
-            super::glow(
-                ui.painter(),
-                egui::pos2(logo_x, rect.top() + 36.0),
-                108.0,
-                p.accent,
-            );
 
             if width < 760.0 {
                 app_identity(ui, p, lang);
@@ -303,7 +211,7 @@ fn about_hero<R>(
             }
 
             super::reading_row(ui, lang, 100.0, false, |ui| {
-                let trailing_w = (width * 0.42).clamp(300.0, 460.0);
+                let trailing_w = (width * 0.49).clamp(300.0, 500.0);
                 let identity_w = (width - trailing_w - 28.0).max(260.0);
                 ui.allocate_ui_with_layout(
                     egui::vec2(identity_w, 100.0),
@@ -336,31 +244,17 @@ fn app_identity(ui: &mut egui::Ui, p: Palette, lang: AppLanguage) {
         Align::Min
     };
     super::reading_row(ui, lang, 88.0, false, |ui| {
-        paint_logo(ui, p.accent_btn, 64.0);
-        ui.add_space(14.0);
         ui.with_layout(Layout::top_down(align), |ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            super::reading_row(ui, lang, 32.0, false, |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.label(RichText::new("AD-DM").size(27.0).strong().color(p.text));
-                egui::Frame::none()
-                    .fill(with_alpha(p.accent, 22))
-                    .rounding(20.0)
-                    .inner_margin(Margin::symmetric(8.0, 1.0))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                                .size(10.5)
-                                .color(p.muted),
-                        );
-                    });
+            ui.spacing_mut().item_spacing.y = 5.0;
+            super::reading_row(ui, lang, 29.0, false, |ui| {
+                ui.label(RichText::new("AD-DM").heading().strong().color(p.text));
+                ui.label(
+                    RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .small()
+                        .color(p.muted),
+                );
             });
-            ui.label(
-                RichText::new("DR.AD · AD STUDIO")
-                    .size(13.5)
-                    .strong()
-                    .color(p.accent),
-            );
+            ui.label(RichText::new("DR.AD · AD STUDIO").size(13.5).color(p.muted));
             ui.label(
                 RichText::new(tr(
                     lang,
@@ -383,7 +277,7 @@ pub(super) fn render_updates(
     manager: &crate::manager::DownloadManager,
 ) -> bool {
     use crate::app_update::{Status, RELEASES};
-    use crate::ui::theme::gradient_button;
+    use crate::ui::theme::ghost_button;
 
     let status = updater.status();
     let (description, action) = match &status {
@@ -441,7 +335,7 @@ pub(super) fn render_updates(
     super::reading_row(ui, lang, 36.0, true, |ui| {
         if let Some(label) = action {
             let width = ui.available_width().min(174.0);
-            if gradient_button(ui, p, &label, egui::vec2(width, 36.0)).clicked() {
+            if ghost_button(ui, p, &label, egui::vec2(width, 36.0), true).clicked() {
                 match status {
                     Status::Available(_) => updater.download(ui.ctx()),
                     Status::Ready(_) => {
@@ -584,14 +478,13 @@ mod tests {
                 let author = find("DR.AD · AD STUDIO");
                 assert!(identity.y < author.y && author.y < privacy.y);
                 assert!(privacy.y <= stack.y + 1.0);
-                // Cards flow in two independent stacks, so each column keeps its
-                // order while the columns themselves are free to drift by a few
-                // pixels depending on how tall their first card is.
+                if width >= 940.0 {
+                    assert!((privacy.y - stack.y).abs() < 2.0);
+                    assert!((shortcuts.y - build.y).abs() < 2.0);
+                }
                 assert!(shortcuts.y > privacy.y);
                 assert!(build.y > stack.y);
-                for technology in ["Rust", "eframe / egui", "Tokio", "Axum", "yt-dlp", "FFmpeg"] {
-                    assert!(stack.y < find(technology).y);
-                }
+                assert!(stack.y < find("Rust · eframe / egui · Tokio · Axum · yt-dlp · FFmpeg").y);
             }
         }
     }

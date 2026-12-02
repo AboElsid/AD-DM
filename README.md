@@ -44,7 +44,7 @@ A plain source build uses external media tools. To build the self-contained Wind
 2. Enable **Developer mode**
 3. Click **Load unpacked** and select the folder shown in AD-DM under **More → Browser extension**.
 
-Keep AD-DM running while you download from the browser. You can turn off **Send browser downloads to AD-DM** in the extension popup. Supported direct file links go to AD-DM when clicked, before the browser starts a transfer. The browser handles other download flows and takes over if AD-DM is closed or cannot accept the link. After updating AD-DM, reload its unpacked extension from the browser’s Extensions page and refresh any tabs where you want to use it.
+Keep AD-DM running while you download from the browser. You can turn off **Send browser downloads to AD-DM** in the extension popup. The extension detects actual browser downloads, including download buttons without file extensions. It transfers replayable HTTP(S) files to AD-DM and lets the browser continue if AD-DM is closed or cannot accept the file. After updating AD-DM, reload its unpacked extension from the browser’s Extensions page and refresh any tabs where you want to use it.
 
 For video and audio, use the extension popup or the AD-DM button on the video page. The popup also lists detected HLS, DASH, video and audio sources. Site support depends on yt-dlp. Its update control is under **Settings → Downloads**.
 

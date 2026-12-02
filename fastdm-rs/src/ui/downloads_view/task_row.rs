@@ -10,7 +10,7 @@ use crate::models::{AppLanguage, DownloadPriority, DownloadTask};
 use crate::ui::arabic::{localize_status, shape_arabic, tr};
 use crate::ui::theme::{ghost_button, gradient_button, mix, paint_icon, Icon, Palette};
 
-use super::QueueView;
+use super::{task_action::TaskAction, QueueView};
 
 const ROW_HEIGHT: f32 = 52.0;
 const ROW_INSET: f32 = 8.0;
@@ -83,7 +83,7 @@ pub(super) fn render_list(
                             .inner_margin(egui::Margin::symmetric(16.0, 12.0))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                render_details(ui, p, lang, task, &mut view.detail, manager, rt);
+                                render_details(ui, p, lang, task, view, manager, rt);
                             });
                     }
                 });
@@ -233,113 +233,6 @@ fn handle_row_pointer(
     }
 }
 
-#[derive(Clone, Copy)]
-enum TaskAction {
-    Toggle,
-    Open,
-    Folder,
-    CopyLink,
-}
-
-impl TaskAction {
-    const ALL: [Self; 4] = [Self::Toggle, Self::Open, Self::Folder, Self::CopyLink];
-
-    fn available(self, task: &DownloadTask) -> bool {
-        match self {
-            Self::Toggle => matches!(
-                task.state.as_str(),
-                "queued" | "running" | "paused" | "error"
-            ),
-            Self::Open => task.state == "done" && !task.file_path.is_empty(),
-            Self::Folder => !task.save_dir.is_empty() || !task.file_path.is_empty(),
-            Self::CopyLink => !task.url.is_empty(),
-        }
-    }
-
-    fn shortcut(self) -> egui::KeyboardShortcut {
-        use egui::{Key, Modifiers};
-        let (modifiers, key) = match self {
-            Self::Toggle => (Modifiers::NONE, Key::Space),
-            Self::Open => (Modifiers::NONE, Key::Enter),
-            Self::Folder => (Modifiers::CTRL, Key::Enter),
-            Self::CopyLink => (Modifiers::CTRL, Key::C),
-        };
-        egui::KeyboardShortcut::new(modifiers, key)
-    }
-
-    fn consume(self, input: &mut egui::InputState) -> bool {
-        let shortcut = self.shortcut();
-        let position = input.events.iter().position(|event| match event {
-            egui::Event::Copy => matches!(self, Self::CopyLink),
-            egui::Event::Key {
-                key,
-                pressed: true,
-                repeat: false,
-                modifiers,
-                ..
-            } => *key == shortcut.logical_key && modifiers.matches_exact(shortcut.modifiers),
-            _ => false,
-        });
-        if let Some(position) = position {
-            input.events.remove(position);
-            true
-        } else {
-            false
-        }
-    }
-
-    fn shortcut_label(self, _lang: AppLanguage) -> String {
-        match self {
-            Self::Toggle => "Space",
-            Self::Open => "Enter",
-            Self::Folder => "Ctrl+Enter",
-            Self::CopyLink => "Ctrl+C",
-        }
-        .to_owned()
-    }
-
-    fn label(self, lang: AppLanguage, task: &DownloadTask) -> String {
-        match self {
-            Self::Toggle if matches!(task.state.as_str(), "queued" | "running") => {
-                tr(lang, "Pause", "إيقاف مؤقت")
-            }
-            Self::Toggle => tr(lang, "Resume", "استئناف"),
-            Self::Open => tr(lang, "Open file", "فتح الملف"),
-            Self::Folder => tr(lang, "Open folder", "فتح المجلد"),
-            Self::CopyLink => tr(lang, "Copy download link", "نسخ رابط التنزيل"),
-        }
-    }
-
-    fn run(
-        self,
-        ctx: &egui::Context,
-        task: &DownloadTask,
-        manager: &Arc<DownloadManager>,
-        rt: &tokio::runtime::Handle,
-    ) {
-        match self {
-            Self::Toggle if matches!(task.state.as_str(), "queued" | "running") => {
-                manager.pause_task(&task.id)
-            }
-            Self::Toggle => {
-                let _runtime = rt.enter();
-                manager.resume_selected(&std::collections::HashSet::from([task.id.clone()]));
-            }
-            Self::Open => {
-                let _ = super::super::open_saved_path(std::path::Path::new(&task.file_path), false);
-            }
-            Self::Folder => {
-                let dir = std::path::Path::new(&task.file_path)
-                    .parent()
-                    .filter(|path| !path.as_os_str().is_empty())
-                    .unwrap_or_else(|| std::path::Path::new(&task.save_dir));
-                let _ = super::super::open_saved_path(dir, true);
-            }
-            Self::CopyLink => ctx.copy_text(task.url.clone()),
-        }
-    }
-}
-
 /// Checkbox boxes drawn square with a visible border (the global widget rounding
 /// would otherwise turn these small boxes into circles).
 pub(super) fn square_checkboxes(ui: &mut egui::Ui, p: Palette) {
@@ -422,7 +315,7 @@ pub(crate) fn file_icon(task: &DownloadTask) -> Icon {
 
 pub(crate) fn file_size(ui: &egui::Ui, task: &DownloadTask) -> Option<u64> {
     if task.state != "done" {
-        return task.resume_total;
+        return task.transfer_total_bytes.or(task.resume_total);
     }
     task.final_size_bytes
         .or_else(|| {
@@ -636,7 +529,8 @@ fn task_row(
                         view.retry_request = Some(task.id.clone());
                     }
                 } else {
-                    progress_bar(ui, p, lang, progress, task.state == "done");
+                    let unknown = task.state == "running" && size.is_none() && progress == 0.0;
+                    progress_bar(ui, p, lang, progress, task.state == "done", unknown);
                 }
 
                 let (chevron, expand) =
@@ -731,6 +625,7 @@ fn progress_bar(
     lang: AppLanguage,
     progress: f32,
     done: bool,
+    unknown: bool,
 ) -> egui::Response {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(PROGRESS, ROW_HEIGHT), egui::Sense::click());
@@ -749,7 +644,7 @@ fn progress_bar(
         Vec2::new(PROGRESS - 48.0, 6.0),
     );
     paint_progress(ui, p, lang, bar, progress, done);
-    let percent = format!("{:.0}%", progress * 100.0);
+    let percent = if unknown { "—".into() } else { format!("{:.0}%", progress * 100.0) };
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, true, &percent)
     });
@@ -801,7 +696,7 @@ pub(crate) fn display_title(title: &str) -> String {
     }
 }
 
-fn format_eta(seconds: u64) -> String {
+pub(super) fn format_eta(seconds: u64) -> String {
     if seconds >= 3600 {
         format!(
             "{}:{:02}:{:02}",
@@ -819,7 +714,7 @@ fn render_details(
     p: Palette,
     lang: AppLanguage,
     task: &DownloadTask,
-    detail: &mut Option<String>,
+    view: &mut QueueView,
     manager: &Arc<DownloadManager>,
     rt: &tokio::runtime::Handle,
 ) {
@@ -879,6 +774,7 @@ fn render_details(
                     action.run(ui.ctx(), task, manager, rt);
                 }
             }
+            view.progress_windows.open_button(ui, p, lang, task, !view.actions_blocked);
             if ghost_button(
                 ui,
                 p,
@@ -1022,7 +918,7 @@ fn render_details(
                     .clicked()
                 {
                     manager.remove_task(&task.id);
-                    *detail = None;
+                    view.detail = None;
                 }
             });
         });

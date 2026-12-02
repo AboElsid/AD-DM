@@ -205,7 +205,7 @@ pub async fn run_media(
         "--newline",
         "--progress",
         "--progress-template",
-        "download:ADDM_PROGRESS|%(progress._percent_str)s|%(progress.speed)s|%(progress.eta)s|%(progress._default_template)s",
+        "download:ADDM_PROGRESS|%(progress._percent_str)s|%(progress.speed)s|%(progress.eta)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(progress._default_template)s",
         "--print",
         "before_dl:ADDM_TITLE:%(title)j",
         "--print",
@@ -347,8 +347,8 @@ pub async fn run_media(
                     t.file_path = path_str;
                 });
             } else if let Some(progress) = line.strip_prefix("ADDM_PROGRESS|") {
-                let values: Vec<_> = progress.splitn(4, '|').collect();
-                if let [percent, speed, eta, status] = values.as_slice() {
+                let values: Vec<_> = progress.splitn(6, '|').collect();
+                if let [percent, speed, eta, downloaded, total, status] = values.as_slice() {
                     manager.update_task(&task_id, |t| {
                         if let Ok(percent) = percent.trim().trim_end_matches('%').parse::<f64>() {
                             t.progress = (percent / 100.0).clamp(0.0, 1.0);
@@ -357,6 +357,8 @@ pub async fn run_media(
                             .filter(|speed| speed.is_finite() && *speed >= 0.0)
                             .map(|speed| speed as u64);
                         t.eta_seconds = eta.parse().ok();
+                        t.transferred_bytes = downloaded.parse().ok();
+                        t.transfer_total_bytes = total.parse().ok();
                         if t.progress >= 1.0 {
                             t.speed_bytes_per_sec = None;
                             t.eta_seconds = None;

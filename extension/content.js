@@ -528,49 +528,6 @@
     }, true);
   }
 
-  let captureFileLinks = false;
-  let captureSettingChanged = false;
-  const submittedLinks = new Set();
-  chrome.storage.local.onChanged.addListener((changes) => {
-    if (!changes.captureDownloads) return;
-    captureSettingChanged = true;
-    captureFileLinks = changes.captureDownloads.newValue ?? true;
-  });
-  chrome.storage.local.get({ captureDownloads: true }).then(({ captureDownloads }) => {
-    if (!captureSettingChanged) captureFileLinks = captureDownloads;
-  }).catch(() => {});
-
-  window.addEventListener("click", (event) => {
-    if (!captureFileLinks || !event.isTrusted || event.defaultPrevented || event.button !== 0
-        || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const anchor = event.composedPath().find((node) => node instanceof HTMLAnchorElement && node.hasAttribute("href"));
-    if (!anchor || (anchor.target && anchor.target !== "_self")
-        || (!anchor.target && document.querySelector("base[target]:not([target='_self'])"))) return;
-    const url = new URL(anchor.href);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
-    const explicit = anchor.hasAttribute("download");
-    if (!explicit && !/\.(?:exe|msi|msix|msixbundle|appx|appxbundle|apk|bin|iso|zip|rar|7z|tar|gz|bz2|xz|zst)$/i.test(url.pathname)) return;
-
-    event.preventDefault();
-    if (submittedLinks.has(url.href)) return;
-    submittedLinks.add(url.href);
-    const fallback = document.createElement("a");
-    fallback.href = url.href;
-    for (const name of ["download", "referrerpolicy", "rel"]) {
-      if (anchor.hasAttribute(name)) fallback.setAttribute(name, anchor.getAttribute(name));
-    }
-    chrome.runtime.sendMessage({
-      type: "FASTDM_DIRECT_DOWNLOAD_LINK",
-      url: url.href,
-      explicit,
-      filename: explicit ? anchor.download : undefined,
-      omitReferer: anchor.relList.contains("noreferrer") || anchor.referrerPolicy === "no-referrer"
-    }, (response) => {
-      submittedLinks.delete(url.href);
-      if (chrome.runtime.lastError || !response?.ok) fallback.click();
-    });
-  });
-
   document.addEventListener("click", (event) => {
     if (!event.target.closest?.("#fastdm-portal-menu")) closePortalMenu();
   });

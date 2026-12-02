@@ -159,8 +159,11 @@ mod extension_tests {
         refresh_extension_bundle(&folder).unwrap();
         refresh_extension_bundle(&folder).unwrap();
         let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(manifest).unwrap()).unwrap();
-        assert_eq!(json["version"], "2.6.0");
-        assert!(std::fs::read_to_string(worker).unwrap().contains("FASTDM_DIRECT_DOWNLOAD_LINK"));
+        assert_eq!(json["version"], "2.7.0");
+        assert!(std::fs::read_to_string(worker).unwrap().contains("download-capture.js"));
+        assert!(std::fs::read_to_string(folder.join("download-capture.js"))
+            .unwrap()
+            .contains("chrome.downloads.onCreated"));
         assert!(folder.join("youtube-resolutions.js").is_file());
         std::fs::remove_dir_all(folder).unwrap();
     }

@@ -50,7 +50,7 @@ pub(super) fn render_titlebar(
                     busy,
                     0.7,
                 );
-                if activity > 0.01 {
+                if *active != NavTab::About && activity > 0.01 {
                     let center = ui.next_widget_position() + Vec2::splat(12.0);
                     for (radius, alpha) in [(30.0_f32, 9.0_f32), (21.0, 13.0), (13.0, 18.0)] {
                         ui.painter().circle_filled(
@@ -133,25 +133,27 @@ pub(super) fn render_titlebar(
                     }
                 });
             });
-            let activity = ctx.animate_bool_with_time(
-                egui::Id::new("addm_titlebar_activity"),
-                busy,
-                0.7,
-            );
-            let y = bar.bottom() - 1.5;
-            let segments = 44;
-            for index in 0..segments {
-                let a = index as f32 / segments as f32;
-                let b = (index + 1) as f32 / segments as f32;
-                let bell = (std::f32::consts::PI * (a + b) * 0.5).sin();
-                let alpha = (bell * (20.0 + 84.0 * activity)) as u8;
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(bar.left() + bar.width() * a, y),
-                        egui::pos2(bar.left() + bar.width() * b, y),
-                    ],
-                    Stroke::new(1.4_f32, with_alpha(p.accent, alpha)),
+            if *active != NavTab::About {
+                let activity = ctx.animate_bool_with_time(
+                    egui::Id::new("addm_titlebar_activity"),
+                    busy,
+                    0.7,
                 );
+                let y = bar.bottom() - 1.5;
+                let segments = 44;
+                for index in 0..segments {
+                    let a = index as f32 / segments as f32;
+                    let b = (index + 1) as f32 / segments as f32;
+                    let bell = (std::f32::consts::PI * (a + b) * 0.5).sin();
+                    let alpha = (bell * (20.0 + 84.0 * activity)) as u8;
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(bar.left() + bar.width() * a, y),
+                            egui::pos2(bar.left() + bar.width() * b, y),
+                        ],
+                        Stroke::new(1.4_f32, with_alpha(p.accent, alpha)),
+                    );
+                }
             }
             ui.painter().hline(
                 bar.x_range(),
@@ -205,13 +207,13 @@ fn toggle_maximize(ctx: &egui::Context) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
 }
 
-enum WinBtn {
+pub(super) enum WinBtn {
     Minimize,
     Maximize,
     Close,
 }
 
-fn win_btn(ui: &mut egui::Ui, p: Palette, lang: AppLanguage, kind: WinBtn) -> bool {
+pub(super) fn win_btn(ui: &mut egui::Ui, p: Palette, lang: AppLanguage, kind: WinBtn) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(46.0, 40.0), egui::Sense::click());
     let hovered = resp.hovered();
     let painter = ui.painter();
