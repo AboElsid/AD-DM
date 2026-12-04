@@ -441,7 +441,12 @@ impl DownloadManager {
     pub fn clear_finished(&self) {
         {
             let mut tasks = self.tasks.lock().unwrap();
-            tasks.retain(|t| matches!(t.state.as_str(), "running" | "paused" | "queued" | "expired"));
+            tasks.retain(|task| {
+                matches!(
+                    task.state.as_str(),
+                    "running" | "paused" | "queued" | "expired" | AWAITING_CONFIRMATION
+                )
+            });
             self.browser_sessions.lock().unwrap().retain(|id, _| tasks.iter().any(|task| &task.id == id));
         }
         self.persist_tasks();
@@ -925,6 +930,7 @@ mod tests {
         }
         assert!(manager.queue_state().tasks.is_empty());
         assert!(manager.take_window_request());
+        manager.clear_finished();
         let pending = manager.pending_captured_download().unwrap();
         assert_eq!(pending.id, ids[0]);
         assert_eq!(pending.resume_total, Some(9));

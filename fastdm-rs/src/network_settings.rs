@@ -117,7 +117,8 @@ pub fn user_agent(value: &str) -> Result<&str, ()> {
 pub fn client_builder(settings: &crate::models::AppSettings) -> Result<reqwest::ClientBuilder, ()> {
     let builder = reqwest::Client::builder()
         .user_agent(user_agent(&settings.custom_user_agent)?)
-        .connect_timeout(std::time::Duration::from_secs(20));
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .read_timeout(std::time::Duration::from_secs(60));
     match settings.proxy.route()? {
         ProxyRoute::System => Ok(builder),
         ProxyRoute::Direct => Ok(builder.no_proxy()),

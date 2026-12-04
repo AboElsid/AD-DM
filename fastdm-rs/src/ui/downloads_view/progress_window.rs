@@ -71,12 +71,17 @@ impl ProgressWindows {
         rt: &tokio::runtime::Handle,
     ) {
         self.open_new_downloads(tasks);
+        let open_count = self.open.len();
         self.open.retain(|id| {
             tasks
                 .iter()
                 .find(|task| task.id == *id)
                 .is_some_and(|task| show_window(ctx, p, lang, task, manager, rt))
         });
+        if self.open.len() < open_count {
+            // egui removes the native window on the next parent frame.
+            ctx.request_repaint();
+        }
     }
 
     fn open_new_downloads(&mut self, tasks: &[DownloadTask]) {
@@ -127,10 +132,12 @@ fn show_window(
                 .show(ctx, render);
             return open;
         }
-        if ctx.input(|input| input.viewport().close_requested()) {
+        if ctx.input(|input| input.viewport().close_requested())
+            || ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            || super::progress_chrome::show(ctx, p, lang, &filename)
+        {
             return false;
         }
-        super::progress_chrome::show(ctx, p, lang, &filename);
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
