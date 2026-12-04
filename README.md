@@ -1,54 +1,85 @@
-# AD-DM
+<div align="center">
+  <img src="docs/media/readme-banner.svg" alt="AD-DM · Native download manager for Windows" width="1200">
+  <p>Resume interrupted downloads, grab media, and manage your queue in a native Rust app for Windows.</p>
+  <p>
+    <a href="https://github.com/AboElsid/AD-DM/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Windows%20x64-B92C40?style=for-the-badge" alt="Download for Windows x64"></a>
+    <a href="https://github.com/AboElsid/AD-DM/releases/latest/download/AD-DM.exe"><img src="https://img.shields.io/badge/Standalone%20EXE-353840?style=for-the-badge" alt="Download the standalone EXE"></a>
+  </p>
+  <p>
+    <a href="#features">Features</a> · <a href="#browser-extension">Browser extension</a> · <a href="#build-from-source">Build from source</a> · <a href="https://discord.gg/QJC8KWZ6F6">Discord</a>
+  </p>
+</div>
 
-Fast, native Windows download manager by **DR.AD (AD Studio) — AboElsid**, built in **100% Native Rust** (`eframe`/`egui` + `tokio` + `axum`) with a companion Chrome/Edge browser extension (zero Electron, zero WebView2, zero ads).
+![AD-DM downloads workspace in the dark theme showing active, waiting, paused, and completed transfers](docs/media/downloads-en.png)
 
 ## Features
-- **Native GPU-rendered Windows UI** with ultra-low RAM usage.
-- **Automatic browser downloads** from Chrome and Edge. AD-DM can take over replayable HTTP(S) file downloads, including links with no file extension.
-- **Resumable Direct Downloads** (`.fastdm.part` byte-range resume + auto-retry).
-- **Media Downloads** via `yt-dlp` + `FFmpeg` (YouTube, X/Twitter, Facebook, TikTok, HLS/DASH, MP3 extraction, clip trimming, subtitles).
-- **Persistent Download Queue** (`queue.sqlite3`) with automatic restart recovery, up to three active downloads, and migration from `tasks.json`.
-- **Batch Downloads:** Paste a list of direct HTTP(S) links in the app, or select URL text in Chrome or Edge and choose **Queue selected links in AD-DM**.
-- **Background Downloads:** Close the window to keep downloads running in the Windows notification area. Use the tray menu to reopen AD-DM or quit.
-- **Full English & Arabic UI** with embedded `IBM Plex Sans Arabic` font.
-- **Chrome / Edge Extension** with buttons on supported YouTube and Facebook video pages, a list of detected media, right-click download, and `addm://` protocol launch.
 
-## Privacy, Security & Transparency
-- **100% Open Source & Zero Telemetry:** AD-DM collects no personal data, no browsing history, and no analytics of any kind.
-- **Localhost-Only API (`127.0.0.1`):** The embedded `axum` HTTP server binds strictly to `127.0.0.1` (your local machine only) solely to receive download URLs from the companion browser extension.
-- **Custom Protocol (`addm://`):** Registered under `HKCU` (current user only, no admin privileges required) so the browser extension can launch AD-DM when you click download.
-- **Third-Party Tools:** Media downloads rely on standard open-source `yt-dlp` and `FFmpeg` binaries.
-- **Local Storage Only:** Your download queue and settings are stored locally on your device.
+| Feature | What you can do |
+| --- | --- |
+| **Resumable transfers** | Resume direct HTTP downloads from a partial file when the server supports byte ranges. Interrupted transfers retry automatically. |
+| **Browser handoff** | Send supported Chrome and Edge downloads straight to AD-DM, including links without a file extension. Queue several links at once by pasting them into the app or selecting them in your browser. |
+| **Video and audio** | Download media from supported sites such as YouTube, Facebook, X, and TikTok, or from HLS/DASH streams. Choose a quality, extract MP3 audio, trim a clip, or include subtitles. |
+| **Queue control** | Run concurrent transfers, set priorities, schedule downloads, and keep the queue running from the Windows notification area. SQLite preserves your queue and history between sessions. |
+| **File verification** | Check a downloaded file against an expected SHA-256 or MD5 hash. |
+| **English and Arabic** | Switch between English and a right-to-left Arabic layout with the embedded IBM Plex Sans Arabic font. |
 
-## Updating AD-DM
+<details>
+<summary>واجهة AD-DM بالعربي · Arabic interface preview</summary>
 
-In AD-DM, open **More → About & updates**. The app checks GitHub for a stable x64 release on startup. Choose **Download update**, then **Restart and update** after active transfers finish or are paused. The updater verifies the published SHA-256 and replaces the AD-DM executable. Settings, download history and partial downloads stay in your profile.
+![واجهة التحميلات باللغة العربية في الوضع الفاتح، مع حالات الملفات ونسب التقدّم](docs/media/downloads-ar.png)
 
-Starting with 4.0.3, AD-DM downloads a smaller patch when one matches the installed executable. If the patch is unavailable or fails verification, AD-DM downloads the full executable. Upgrading from 4.0.2 or earlier requires one full download to get this updater.
+</details>
 
-For a first installation, run AD-DM-Setup from [Releases](https://github.com/AboElsid/AD-DM/releases). Choose Arabic or English and install it for your Windows account. The standalone AD-DM.exe also runs from a writable folder. Release builds contain the Windows media tools and the browser extension. AD-DM uses compatible tools available on PATH first. When needed, it prepares the bundled tools inside the Windows user data folder. The browser still requires loading the extension and granting its permissions from the browser setup screen.
+## Install and update
 
-To publish a new stable build, update the version in fastdm-rs/Cargo.toml and regenerate Cargo.lock, commit, and push a matching vX.Y.Z tag. The release workflow publishes the installer, the standalone AD-DM.exe, and verified patches for up to two recent releases that support them. Each patch must reproduce the new executable byte for byte and save at least 25% of its download size.
+| Option | What to do |
+| --- | --- |
+| **First install** | Open the [latest release](https://github.com/AboElsid/AD-DM/releases/latest) and run `AD-DM-Setup-v*.exe` for Windows x64. Choose English or Arabic during setup. |
+| **Standalone** | Download [`AD-DM.exe`](https://github.com/AboElsid/AD-DM/releases/latest/download/AD-DM.exe) and run it from a writable folder. |
+| **Already installed** | Open **More → About & updates**. Choose **Download update**, then **Restart and update** once active transfers are finished or paused. |
 
-## Build from Source
-Anyone can verify and compile the exact binary from source:
-```bash
+Release builds bundle the browser extension, yt-dlp, and FFmpeg. AD-DM prepares the bundled media tools when needed. App updates verify the published SHA-256 and use a smaller patch when one matches the installed executable. Your settings, history, and partial downloads stay in your profile.
+
+If you use 4.0.2 or earlier, install the latest release to get the built-in updater.
+
+## Browser extension
+
+1. In AD-DM, open **More → Browser extension** and copy the folder path shown there.
+2. In Chrome or Edge, open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
+3. Choose **Load unpacked** and select the AD-DM extension folder.
+4. Keep AD-DM running. Use **Send browser downloads to AD-DM** in the extension popup to control automatic handoff. For media, use the popup or the AD-DM button on a supported video page.
+
+The browser continues downloading if AD-DM is unavailable or declines the handoff. After updating AD-DM, reload the unpacked extension and refresh tabs that use it. The yt-dlp update control is under **Settings → Downloads**.
+
+## Privacy and local data
+
+AD-DM runs without ads, telemetry, or an account. Queue data, settings, and history stay on your device. The browser extension connects to the app through a loopback-only service at `127.0.0.1`. Windows Setup registers `addm://` for the current user so the extension can launch AD-DM.
+
+## Build from source
+
+AD-DM uses Rust with eframe/egui for the native Windows UI, Tokio for background work, and Axum for the local browser bridge.
+
+```powershell
 git clone https://github.com/AboElsid/AD-DM.git
-cd AD-DM/fastdm-rs
-cargo build --release
+cd AD-DM
+cargo build --release --locked --manifest-path fastdm-rs/Cargo.toml
 ```
-A plain source build uses external media tools. To build the self-contained Windows release, run scripts/package-windows.ps1 with an output directory and GitHub CLI access.
 
-## Browser Extension
-1. Open `chrome://extensions` (or `edge://extensions`)
-2. Enable **Developer mode**
-3. Click **Load unpacked** and select the folder shown in AD-DM under **More → Browser extension**.
+A source build uses external media tools.
 
-Keep AD-DM running while you download from the browser. You can turn off **Send browser downloads to AD-DM** in the extension popup. The extension detects actual browser downloads, including download buttons without file extensions. It transfers replayable HTTP(S) files to AD-DM and lets the browser continue if AD-DM is closed or cannot accept the file. After updating AD-DM, reload its unpacked extension from the browser’s Extensions page and refresh any tabs where you want to use it.
+<details>
+<summary>Package and publish a Windows release</summary>
 
-For video and audio, use the extension popup or the AD-DM button on the video page. The popup also lists detected HLS, DASH, video and audio sources. Site support depends on yt-dlp. Its update control is under **Settings → Downloads**.
+With GitHub CLI access, run [`scripts/package-windows.ps1`](scripts/package-windows.ps1) to bundle the Windows media tools and browser extension.
 
-## Developer & Support
-- **Developer:** DR.AD (AD Studio) — AboElsid
-- **Discord Community & Support:** https://discord.gg/QJC8KWZ6F6
-- **Bug Reports & Suggestions:** [GitHub Issues](https://github.com/AboElsid/AD-DM/issues)
+```powershell
+.\scripts\package-windows.ps1 -OutputDirectory .\dist
+```
+
+To publish, update the version in `fastdm-rs/Cargo.toml` and regenerate `Cargo.lock`. Commit the changes and push a matching `vX.Y.Z` tag. The [release workflow](.github/workflows/release-windows.yml) builds and tests the installer, publishes `AD-DM.exe`, and verifies update patches for up to two recent eligible releases. Published patches reconstruct the full binary byte for byte and save at least 25% of its download size.
+
+</details>
+
+## Support
+
+Built by **DR.AD (AD Studio) · AboElsid**. Get help on [Discord](https://discord.gg/QJC8KWZ6F6) or report a bug in [GitHub Issues](https://github.com/AboElsid/AD-DM/issues).
