@@ -10,7 +10,7 @@
   </p>
 </div>
 
-![AD-DM downloads workspace in the dark theme showing active, waiting, paused, and completed transfers](docs/media/downloads-en.png)
+![AD-DM downloads workspace in the dark theme showing waiting, paused, and completed transfers](docs/media/queue-en.png)
 
 ## Features
 
@@ -26,7 +26,7 @@
 <details>
 <summary>واجهة AD-DM بالعربي · Arabic interface preview</summary>
 
-![واجهة التحميلات باللغة العربية في الوضع الفاتح، مع حالات الملفات ونسب التقدّم](docs/media/downloads-ar.png)
+![واجهة التحميلات باللغة العربية في الوضع الفاتح، مع حالات الملفات ونسب التقدّم](docs/media/queue-ar.png)
 
 </details>
 
